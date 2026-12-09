@@ -19,7 +19,7 @@ from growth_investing.metrics import (
     portfolio_growth,
     series_stats,
 )
-from growth_investing.optimization import max_sharpe_portfolio
+from growth_investing.optimization import max_sharpe_portfolio, walk_forward_backtest
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -44,6 +44,12 @@ FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif'
 
 DEFAULT_TICKERS = load_tickers(config.TICKERS_FILE)
 MAX_TICKERS = 20
+
+# Walk-forward backtest settings: label -> pandas period code / lookback in years
+REBALANCE_OPTIONS = {"Yearly": "Y", "Quarterly": "Q", "Monthly": "M"}
+LOOKBACK_OPTIONS = {"All past data (expanding)": None, "Last 5 years": 5, "Last 3 years": 3}
+WF_NAME = "Walk-forward max-Sharpe"
+HINDSIGHT_NAME = "Max-Sharpe (hindsight)"
 
 st.set_page_config(page_title="Growth Investing: Mag-7 vs. Index Funds", page_icon="📈", layout="wide")
 
@@ -102,6 +108,30 @@ def run_analysis(prices: pd.DataFrame, tickers: tuple[str, ...], rf: float) -> d
     }
 
 
+@st.cache_data(show_spinner="Running the walk-forward backtest...")
+def run_walk_forward(
+    returns: pd.DataFrame, rf: float, rebalance: str, lookback_years: int | None, hindsight: pd.Series
+) -> dict:
+    """Out-of-sample max-Sharpe backtest, compared with fixed-weight strategies over the same dates."""
+    days = config.TRADING_DAYS_PER_YEAR
+    wf_daily, wf_weights = walk_forward_backtest(returns, rf, days, rebalance, lookback_years)
+    oos = returns.loc[wf_daily.index]
+
+    daily = {
+        WF_NAME: wf_daily,
+        "Equal-weight": oos.mean(axis=1),
+        HINDSIGHT_NAME: oos @ hindsight.reindex(oos.columns).fillna(0.0),
+    }
+    if "SPY" in oos.columns:
+        daily["SPY only"] = oos["SPY"]
+
+    return {
+        "weights": wf_weights,
+        "growth": pd.DataFrame({name: (1 + d).cumprod() for name, d in daily.items()}),
+        "strategy_stats": pd.DataFrame({name: series_stats(d, rf, days) for name, d in daily.items()}).T,
+    }
+
+
 # ---------------------------------------------------------------------------
 # Chart helpers
 # ---------------------------------------------------------------------------
@@ -153,7 +183,11 @@ def line_chart(df: pd.DataFrame, highlight: list[str], y_title: str, log: bool, 
     fig.update_layout(showlegend=False, hovermode="x unified", margin=dict(r=label_room))
     fig.update_xaxes(range=[df.index.min(), df.index.max()])
     if log:
-        fig.update_yaxes(type="log")
+        # Pin ticks to a 1-2-5 sequence; Plotly's automatic log ticks crowd when a range crosses $1.
+        lo, hi = np.nanmin(df.to_numpy()), np.nanmax(df.to_numpy())
+        ticks = [m * 10.0 ** e for e in range(int(np.floor(np.log10(lo))), int(np.ceil(np.log10(hi))) + 1)
+                 for m in (1, 2, 5) if lo / 1.1 <= m * 10.0 ** e <= hi * 1.1]
+        fig.update_yaxes(type="log", tickvals=ticks)
     fig.update_yaxes(tickformat=tick_fmt)
     return fig
 
@@ -371,35 +405,103 @@ with tab_hist:
 # Tab: Optimal portfolio
 # ---------------------------------------------------------------------------
 with tab_opt:
-    left, right = st.columns([2, 3], gap="large")
+    mode = st.radio(
+        "Backtest method", ["In-sample (hindsight)", "Walk-forward (out-of-sample)"], horizontal=True,
+        help="In-sample picks one set of weights using the whole period, then tests them on that same period. "
+             "Walk-forward re-optimizes on a schedule using only data available at the time.",
+    )
 
-    with left:
-        st.subheader("Max-Sharpe weights")
-        w = weights.set_index("Ticker")["Optimal_Weight"].sort_values()
-        fig = go.Figure(go.Bar(
-            x=w, y=w.index, orientation="h",
-            marker=dict(color=SERIES[0], cornerradius=4),
-            text=[pct(v) for v in w], textposition="outside", textfont=dict(color=INK),
-            hovertemplate="%{y}: %{x:.2%}<extra></extra>",
-        ))
-        style(fig, x_title="Portfolio weight")
-        fig.update_layout(bargap=0.35, showlegend=False)
-        fig.update_xaxes(tickformat=".0%", range=[0, max(w.max() * 1.25, 0.1)])
-        show(fig)
-        st.caption("Long-only, fully invested. Solved with SciPy's SLSQP by maximizing the Sharpe ratio.")
+    if mode == "In-sample (hindsight)":
+        left, right = st.columns([2, 3], gap="large")
 
-    with right:
-        st.subheader("Backtest: growth of $1 (log scale)")
-        g = result["growth"]
-        show(line_chart(g, list(g.columns), "Value of $1 invested", log=True, fmt="$,.2f", tick_fmt="$,.2~f"))
-        st.caption(
-            "⚠️ **In-sample backtest.** The weights were chosen using this same price history, so the "
-            "max-Sharpe line shows the best mix in hindsight, not a strategy you could have known in advance. "
-            "Portfolios are rebalanced daily."
-        )
+        with left:
+            st.subheader("Max-Sharpe weights")
+            w = weights.set_index("Ticker")["Optimal_Weight"].sort_values()
+            fig = go.Figure(go.Bar(
+                x=w, y=w.index, orientation="h",
+                marker=dict(color=SERIES[0], cornerradius=4),
+                text=[pct(v) for v in w], textposition="outside", textfont=dict(color=INK),
+                hovertemplate="%{y}: %{x:.2%}<extra></extra>",
+            ))
+            style(fig, x_title="Portfolio weight")
+            fig.update_layout(bargap=0.35, showlegend=False)
+            fig.update_xaxes(tickformat=".0%", range=[0, max(w.max() * 1.25, 0.1)])
+            show(fig)
+            st.caption("Long-only, fully invested. Solved with SciPy's SLSQP by maximizing the Sharpe ratio.")
 
-    st.subheader("Strategy comparison")
-    st.dataframe(as_percent(result["strategy_stats"]), width="stretch", column_config=METRIC_COLUMNS)
+        with right:
+            st.subheader("Backtest: growth of $1 (log scale)")
+            g = result["growth"]
+            show(line_chart(g, list(g.columns), "Value of $1 invested", log=True, fmt="$,.2f", tick_fmt="$,.2~f"))
+            st.caption(
+                "⚠️ **In-sample backtest.** The weights were chosen using this same price history, so the "
+                "max-Sharpe line shows the best mix in hindsight, not a strategy you could have known in advance. "
+                "Portfolios are rebalanced daily. Switch to **Walk-forward** above for an out-of-sample test."
+            )
+
+        st.subheader("Strategy comparison")
+        st.dataframe(as_percent(result["strategy_stats"]), width="stretch", column_config=METRIC_COLUMNS)
+
+    else:
+        c1, c2 = st.columns(2)
+        freq_label = c1.selectbox("Re-optimize", list(REBALANCE_OPTIONS),
+                                  help="How often the max-Sharpe weights are recomputed.")
+        lookback_label = c2.selectbox("Training data", list(LOOKBACK_OPTIONS),
+                                      help="Which past returns each re-optimization may use.")
+        rebalance = REBALANCE_OPTIONS[freq_label]
+
+        hindsight = weights.set_index("Ticker")["Optimal_Weight"]
+        try:
+            wf = run_walk_forward(returns, rf, rebalance, LOOKBACK_OPTIONS[lookback_label], hindsight)
+        except ValueError:
+            st.warning(
+                "Walk-forward needs at least one year of overlapping history before its first "
+                "re-optimization. Choose an earlier start date or a shorter training window."
+            )
+        else:
+            g, wf_weights = wf["growth"], wf["weights"]
+            oos_start, oos_end = g.index.min(), g.index.max()
+
+            st.subheader(f"Out-of-sample growth of $1, {oos_start:%b %Y} – {oos_end:%b %Y} (log scale)")
+            highlight = [c for c in g.columns if c != HINDSIGHT_NAME]
+            show(line_chart(g, highlight, "Value of $1 invested", log=True, fmt="$,.2f", tick_fmt="$,.2~f"))
+            st.caption(
+                f"On the first trading day of each {freq_label.lower().removesuffix('ly')}, "
+                f"the weights are re-solved using only returns from before that day, then held (rebalanced daily) "
+                f"until the next re-optimization. The first year of overlapping data is used only for training. "
+                f"The gray line applies the hindsight weights to the same dates for reference."
+            )
+
+            st.subheader("Strategy comparison (same out-of-sample dates)")
+            st.dataframe(as_percent(wf["strategy_stats"]), width="stretch", column_config=METRIC_COLUMNS)
+
+            st.subheader("Weights chosen at each re-optimization")
+            labels = wf_weights.index.to_period(rebalance).astype(str).tolist()
+            many = len(labels) > 30
+            fig = go.Figure(go.Heatmap(
+                z=wf_weights.to_numpy(), x=list(wf_weights.columns), y=labels,
+                zmin=0, zmax=1, xgap=2, ygap=0 if many else 2,
+                colorscale=[[0, "#f4f8fd"], [1, "#5c9fe8"]],
+                text=[[pct(v, 0) if v >= 0.005 else "" for v in row] for row in wf_weights.to_numpy()],
+                texttemplate="" if many else "%{text}", textfont=dict(color=INK, size=12),
+                hovertemplate="%{y} · %{x}: %{z:.1%}<extra></extra>",
+                colorbar=dict(title=dict(text="Weight", side="top"), tickformat=".0%", thickness=12),
+            ))
+            style(fig, height=min(900, 120 + (14 if many else 30) * len(labels)))
+            fig.update_yaxes(autorange="reversed", type="category", showgrid=False)
+            fig.update_xaxes(side="top", showgrid=False)
+            show(fig)
+
+            with st.expander("Show weights table"):
+                table = wf_weights.copy()
+                table.index = labels
+                st.dataframe(table * 100, width="stretch",
+                             column_config={t: st.column_config.NumberColumn(format="%.1f%%") for t in table.columns})
+
+            st.caption(
+                "⚠️ The weights use only past data, but the list of assets was still picked in hindsight "
+                "(today's winners), and trading costs and taxes are ignored, so real results would be lower."
+            )
 
 # ---------------------------------------------------------------------------
 # Tab: Tableau
@@ -432,7 +534,9 @@ with tab_method:
 ### Caveats
 - Volatility, drawdown and the optimization use only dates when **every** selected asset traded,
   so a late IPO (for example, META in 2012) shortens that window for all assets.
-- The optimal weights and backtest are **in-sample**. Past performance doesn't guarantee future results.
+- The default optimal weights and backtest are **in-sample**: they are chosen with hindsight.
+  The **Walk-forward** option re-optimizes yearly, quarterly or monthly using only past data,
+  which is a fairer test. Past performance doesn't guarantee future results.
 - The risk-free rate is a fixed assumption, not a historical series.
 - If Yahoo Finance is unavailable, the app uses a saved price snapshot.
 
