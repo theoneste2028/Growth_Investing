@@ -159,7 +159,7 @@ In the sidebar you can choose assets (or add any Yahoo Finance ticker), change t
 - **Tableau dashboard:** the original dashboard, embedded.
 - **Methodology:** formulas, caveats and the original findings.
 
-Prices are cached for 24 hours. If Yahoo Finance can't be reached, the app uses the price snapshot in `data/prices_snapshot.csv`.
+Prices are cached for 1 hour, so the latest data refreshes during the trading day. If Yahoo Finance can't be reached, the app uses the price snapshot in `data/prices_snapshot.csv`.
 
 ### Option B: Python pipeline (command line)
 
