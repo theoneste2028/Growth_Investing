@@ -51,3 +51,23 @@ def compute_risk_metrics(
     })
     metrics.index.name = "Ticker"
     return metrics
+
+
+def portfolio_growth(returns: pd.DataFrame, weights: pd.Series) -> pd.Series:
+    """Growth of $1 for a portfolio rebalanced daily to fixed `weights`."""
+    aligned = weights.reindex(returns.columns).fillna(0.0)
+    return (1 + returns @ aligned).cumprod()
+
+
+def series_stats(daily: pd.Series, risk_free_rate: float, trading_days: int) -> dict[str, float]:
+    """CAGR, volatility, Sharpe and max drawdown for one daily-return series."""
+    growth = (1 + daily).cumprod()
+    years = len(daily) / trading_days
+    growth_rate = growth.iloc[-1] ** (1 / years) - 1
+    vol = daily.std() * np.sqrt(trading_days)
+    return {
+        "CAGR": growth_rate,
+        "Volatility": vol,
+        "Sharpe Ratio": (growth_rate - risk_free_rate) / vol,
+        "Max Drawdown": (growth / growth.cummax() - 1).min(),
+    }
