@@ -191,9 +191,12 @@ def label_positions(df: pd.DataFrame, x: str, y: str) -> pd.Series:
 # ---------------------------------------------------------------------------
 with st.sidebar:
     st.header("Settings")
-    selected = st.multiselect("Assets", options=DEFAULT_TICKERS, default=DEFAULT_TICKERS)
-    extra = st.text_input("Add other tickers", placeholder="e.g. AVGO, BRK-B, VTI",
-                          help="Comma-separated Yahoo Finance symbols.")
+    selected = st.multiselect(
+        "Assets", options=DEFAULT_TICKERS, default=DEFAULT_TICKERS, accept_new_options=True,
+        placeholder="Type a ticker, e.g. AVGO, and press Enter",
+        help="Remove assets with ×, or type any Yahoo Finance symbol (e.g. AVGO, BRK-B, VTI) "
+             "and press Enter to add it. Separate several with commas.",
+    )
     start = st.date_input("Start date", value=date.fromisoformat(config.START_DATE),
                           min_value=date(1990, 1, 1), max_value=date.today())
     use_latest = st.toggle("Use latest data", value=False,
@@ -213,8 +216,10 @@ with st.sidebar:
     st.divider()
     st.markdown(f"[Source code on GitHub]({REPO_URL})  \n[Tableau Public dashboard]({TABLEAU_URL})")
 
-extra_tickers = [t.strip().upper() for t in extra.split(",") if t.strip()]
-tickers = tuple(dict.fromkeys(selected + extra_tickers))
+# Typed entries may be lowercase or comma-separated ("avgo, vti"); normalize and de-duplicate.
+tickers = tuple(dict.fromkeys(
+    t.strip().upper() for entry in selected for t in entry.split(",") if t.strip()
+))
 
 # ---------------------------------------------------------------------------
 # Header
