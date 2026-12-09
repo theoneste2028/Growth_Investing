@@ -17,10 +17,14 @@ def cluster_assets(
     Features are standardized first because K-Means is distance-based.
     Cluster IDs (and therefore tier names) are arbitrary, not a ranking.
     """
-    scaled = StandardScaler().fit_transform(metrics[list(features)])
+    # Fit on alphabetically sorted rows: K-Means numbers its clusters by row order,
+    # so this keeps tier names stable no matter how the tickers were listed.
+    ordered = metrics.sort_index()
+    scaled = StandardScaler().fit_transform(ordered[list(features)])
     kmeans = KMeans(n_clusters=n_clusters, random_state=random_state, n_init=10)
+    clusters = pd.Series(kmeans.fit_predict(scaled), index=ordered.index)
 
     result = metrics.copy()
-    result["Cluster"] = kmeans.fit_predict(scaled)
+    result["Cluster"] = clusters.reindex(result.index)
     result["Cluster_Label"] = result["Cluster"].map(labels)
     return result
