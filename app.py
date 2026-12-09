@@ -12,7 +12,14 @@ import streamlit as st
 
 from growth_investing import config
 from growth_investing.clustering import cluster_assets
-from growth_investing.extract import download_prices, load_snapshot, load_tickers
+from growth_investing.extract import (
+    MissingTickersError,
+    describe_missing,
+    download_prices,
+    load_snapshot,
+    load_tickers,
+    ticker_history_range,
+)
 from growth_investing.metrics import (
     compute_risk_metrics,
     daily_returns,
@@ -69,14 +76,34 @@ def fetch_snapshot(tickers: tuple[str, ...], start: str, end: str) -> pd.DataFra
 
 
 def get_prices(tickers: tuple[str, ...], start: str, end: str) -> tuple[pd.DataFrame, str]:
-    """Live download, falling back to the committed snapshot if Yahoo is unavailable."""
+    """Live download, falling back to the committed snapshot if Yahoo is unavailable.
+
+    Raises MissingTickersError when Yahoo answered but some tickers have no prices
+    in the dates, so the caller can skip them instead of switching to the snapshot.
+    """
     try:
         return fetch_live(tickers, start, end), "live"
-    except Exception as live_error:
-        try:
-            return fetch_snapshot(tickers, start, end), "snapshot"
-        except Exception as snapshot_error:
-            raise RuntimeError(f"{live_error} | {snapshot_error}") from None
+    except MissingTickersError as err:
+        if len(err.tickers) < len(tickers):
+            raise  # Yahoo works; these symbols just have no prices in the window
+        live_error = err  # nothing came back at all, which may be an outage
+    except Exception as err:
+        live_error = err
+    try:
+        return fetch_snapshot(tickers, start, end), "snapshot"
+    except Exception:
+        if isinstance(live_error, MissingTickersError):
+            raise live_error from None
+        raise RuntimeError(
+            f"Yahoo Finance couldn't be reached, and the offline snapshot only covers "
+            f"{', '.join(DEFAULT_TICKERS)}. Try again in a few minutes. (Details: {live_error})"
+        ) from None
+
+
+@st.cache_data(ttl=timedelta(minutes=15), show_spinner="Checking ticker history...")
+def history_ranges(tickers: tuple[str, ...]) -> dict:
+    """First/last trading dates per ticker (None if Yahoo has none) to explain missing prices."""
+    return {t: ticker_history_range(t) for t in tickers}
 
 
 @st.cache_data(show_spinner="Running the analysis...")
@@ -276,11 +303,49 @@ if start >= end:
     st.warning("The start date must be before the end date.")
     st.stop()
 
+def skip_notes(reasons: list[str]) -> str:
+    """Bulleted reasons, plus a hint when a recent listing falls after the end date."""
+    notes = "\n".join(f"- {r}" for r in reasons)
+    if not use_latest and any("after the end date" in r for r in reasons):
+        notes += "\n\nTurn on **Use latest data** in the sidebar to include recent listings."
+    return notes
+
+
+skipped: list[str] = []
 try:
-    prices, source = get_prices(tickers, start.isoformat(), end.isoformat())
-except Exception as err:
-    st.error(f"Couldn't load prices. Check the ticker symbols and dates.\n\nDetails: {err}")
+    try:
+        prices, source = get_prices(tickers, start.isoformat(), end.isoformat())
+    except MissingTickersError as err:
+        # Skip symbols with no prices in the dates and analyze the rest.
+        ranges = history_ranges(tuple(err.tickers))
+        if len(err.tickers) == len(tickers) and all(r is None for r in ranges.values()):
+            # Every symbol came back empty, even its full history: most likely Yahoo is down.
+            raise RuntimeError(
+                "Yahoo Finance returned no data for any of the selected assets. Check the symbols; "
+                "if they're right, Yahoo may be temporarily unavailable, so try again in a few minutes. "
+                "The offline snapshot only covers "
+                f"{', '.join(DEFAULT_TICKERS)}."
+            ) from None
+        skipped = [describe_missing(t, ranges[t], start.isoformat(), end.isoformat()) for t in err.tickers]
+        tickers = tuple(t for t in tickers if t not in err.tickers)
+        if len(tickers) < config.N_CLUSTERS:
+            raise
+        prices, source = get_prices(tickers, start.isoformat(), end.isoformat())
+except MissingTickersError:
+    st.error(
+        f"Fewer than {config.N_CLUSTERS} of the selected assets have prices in these dates, "
+        f"so the analysis can't run.\n\n" + skip_notes(skipped)
+    )
     st.stop()
+except Exception as err:
+    st.error(f"Couldn't load prices. {err}")
+    st.stop()
+
+if skipped:
+    st.warning(
+        f"Skipped {len(skipped)} asset{'s' if len(skipped) > 1 else ''} with no prices in these dates:\n\n"
+        + skip_notes(skipped)
+    )
 
 st.caption(
     f"Data: {prices.index.min():%b %d, %Y} – {prices.index.max():%b %d, %Y} "
