@@ -23,6 +23,8 @@ To answer it, we built an end-to-end Python pipeline that:
 3. **Models** asset behavior with **K-Means clustering** and builds a maximum-Sharpe portfolio with **Mean-Variance Optimization**.
 4. **Loads** tidy, long-format datasets into **Tableau** for interactive visual analysis.
 
+The same analysis runs in a **[live Streamlit web app](https://growth-investing.streamlit.app/)**. Visitors can choose any assets, date range and risk-free rate and see the metrics, clusters and optimal portfolio recalculated.
+
 ## Assets Analyzed
 
 | Group | Tickers |
@@ -53,6 +55,7 @@ Daily closing prices (auto-adjusted for splits and dividends) are pulled live fr
 
 ### 2. Cleaning & Feature Engineering
 - **IPO handling:** META (2012) and TSLA (2010) went public after the start date. Instead of zero-filling or dropping them, CAGR is annualized over each ticker's actual trading lifespan.
+- **Shared window for risk calculations:** daily returns are kept only for dates when *every* asset traded. Volatility, max drawdown and the portfolio optimization therefore cover **May 2012 – Dec 2025**, starting from META's IPO, while CAGR covers each asset's full history within 2006–2025.
 - **Metrics computed per asset** (252 trading days/year, 4% risk-free rate as a 10-year Treasury proxy):
 
 | Metric | What it measures |
@@ -77,7 +80,10 @@ Python's vectorized math needs **wide** data (one column per ticker), but Tablea
 
 ## Key Results
 
-### Risk & Performance (2006–2025)
+### Risk & Performance
+
+CAGR covers each asset's history within 2006–2025. Volatility, Sharpe ratio (which uses volatility) and max drawdown cover the shared window, May 2012 – Dec 2025.
+
 
 | Ticker | CAGR | Volatility | Sharpe | Max Drawdown |
 |---|---:|---:|---:|---:|
@@ -118,7 +124,7 @@ Not all "tech" exposure is the same. GOOGL and MSFT behave more like the indices
 | AAPL | 0.6% |
 | AMZN, META, SPY, QQQ | ~0% |
 
-The optimizer rejected equal-weight diversification and the index funds. It chose a **concentrated, covariance-aware portfolio of growth leaders**. For investors who can tolerate higher volatility, a deliberately concentrated allocation produced a better historical Sharpe ratio than a broad, equal-weighted basket.
+These weights come from the shared window (May 2012 – Dec 2025). The optimizer rejected equal-weight diversification and the index funds. It chose a **concentrated, covariance-aware portfolio of growth leaders**. For investors who can tolerate higher volatility, a deliberately concentrated allocation produced a better historical Sharpe ratio than a broad, equal-weighted basket.
 
 ## Outputs
 
@@ -194,6 +200,7 @@ With Option B or C, connect `historical_prices_20yr_tableau_ready.csv` and `opti
 growth_investing/
 ├── app.py                 # Streamlit web app
 ├── growth_investing/      # Analysis package, shared by the app and the CLI
+│   ├── __init__.py        # Package marker
 │   ├── __main__.py        # Enables `python -m growth_investing`
 │   ├── main.py            # CLI pipeline: extract → metrics → ML → optimization → export
 │   ├── config.py          # Dates, risk-free rate, K-Means settings, file names
@@ -205,6 +212,8 @@ growth_investing/
 ├── data/
 │   └── prices_snapshot.csv           # Offline price snapshot for the app
 ├── .streamlit/config.toml # App theme
+├── .devcontainer/devcontainer.json   # Dev container for GitHub Codespaces
+├── .gitignore             # Ignores output/, caches and virtualenvs
 ├── growth_investing_project.ipynb   # Original notebook (narrative + code)
 ├── tickers.txt            # Asset universe (one ticker per line)
 ├── requirements.txt
