@@ -118,7 +118,7 @@ The optimizer rejected equal-weight diversification and the index funds. It chos
 
 ## Outputs
 
-All files are written to the project folder (`MyDrive/DE200_Project/` on Google Drive):
+All files are written to `output/` by the scripts, or to `MyDrive/DE200_Project/` by the Colab notebook:
 
 | File | Description |
 |---|---|
@@ -135,23 +135,51 @@ All files are written to the project folder (`MyDrive/DE200_Project/` on Google 
 - **ML:** `scikit-learn` (`KMeans`, `StandardScaler`)
 - **Optimization:** `scipy.optimize` (SLSQP)
 - **Visualization:** Tableau Public
-- **Environment:** Google Colab + Google Drive
+- **Environment:** Python scripts (local) or Google Colab + Google Drive (notebook)
 
 ## How to Run
+
+### Option A: Python scripts (local)
+
+```bash
+pip install -r requirements.txt
+python src/main.py
+```
+
+The pipeline prints the metrics, cluster tiers and optimal weights, then writes all CSVs to `output/`. Optional flags:
+
+```bash
+python src/main.py --start 2015-01-01 --end 2026-01-01   # custom timeframe
+python src/main.py --tickers my_tickers.txt              # custom asset universe
+python src/main.py --output-dir results --risk-free-rate 0.045
+```
+
+Defaults such as dates, risk-free rate, number of clusters and file names are set in `src/config.py`.
+
+### Option B: Notebook (Google Colab)
 
 1. Open `growth_investing_project.ipynb` in **Google Colab**.
 2. Create the folder `MyDrive/DE200_Project/` in Google Drive and upload `tickers.txt` to it.
 3. Run all cells in order. The first cell installs `yfinance` and mounts Google Drive.
-4. The CSV outputs appear in `MyDrive/DE200_Project/`. Connect `historical_prices_20yr_tableau_ready.csv` and `optimized_mag7_weights.csv` to Tableau to rebuild the dashboard.
+4. The CSV outputs appear in `MyDrive/DE200_Project/`.
 
-> To run locally instead of in Colab, remove the `google.colab` drive mount and set `project_path` to a local directory.
+Either way, connect `historical_prices_20yr_tableau_ready.csv` and `optimized_mag7_weights.csv` to Tableau to rebuild the dashboard.
 
 ## Repository Structure
 
 ```
 growth_investing/
-├── growth_investing_project.ipynb   # Full pipeline: extraction → metrics → ML → optimization → export
-├── tickers.txt                      # Asset universe (one ticker per line)
+├── src/
+│   ├── main.py            # Entry point: runs the full pipeline (CLI)
+│   ├── config.py          # Dates, risk-free rate, K-Means settings, file names
+│   ├── extract.py         # Load tickers, download prices via yfinance
+│   ├── metrics.py         # Daily returns, CAGR, volatility, Sharpe, max drawdown
+│   ├── clustering.py      # K-Means risk/reward tiers
+│   ├── optimization.py    # Mean-variance (max-Sharpe) portfolio via SLSQP
+│   └── export.py          # Wide → long reshaping and merges for Tableau
+├── growth_investing_project.ipynb   # Original notebook (narrative + code)
+├── tickers.txt            # Asset universe (one ticker per line)
+├── requirements.txt
 └── README.md
 ```
 
