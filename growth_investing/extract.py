@@ -12,6 +12,14 @@ def load_tickers(path: Path) -> list[str]:
         return [line.strip() for line in f if line.strip()]
 
 
+class MissingTickersError(RuntimeError):
+    """Yahoo Finance returned no prices in the requested dates for some tickers."""
+
+    def __init__(self, tickers: list[str]):
+        self.tickers = list(tickers)
+        super().__init__(f"No price data returned for: {', '.join(self.tickers)}")
+
+
 def download_prices(tickers: list[str], start: str, end: str) -> pd.DataFrame:
     """Download auto-adjusted daily closes from Yahoo Finance.
 
@@ -24,9 +32,38 @@ def download_prices(tickers: list[str], start: str, end: str) -> pd.DataFrame:
 
     missing = [t for t in tickers if t not in prices.columns or prices[t].isna().all()]
     if missing:
-        raise RuntimeError(f"No price data returned for: {', '.join(missing)}")
+        raise MissingTickersError(missing)
 
     return prices
+
+
+def ticker_history_range(ticker: str) -> tuple[pd.Timestamp, pd.Timestamp] | None:
+    """First and last trading dates Yahoo Finance has for `ticker`, or None if it has none."""
+    try:
+        history = yf.Ticker(ticker).history(period="max", auto_adjust=True)
+    except Exception:
+        return None
+    if history.empty:
+        return None
+    index = history.index.tz_localize(None) if history.index.tz is not None else history.index
+    return index.min().normalize(), index.max().normalize()
+
+
+def describe_missing(
+    ticker: str,
+    history_range: tuple[pd.Timestamp, pd.Timestamp] | None,
+    start: str,
+    end: str,
+) -> str:
+    """Explain in plain words why `ticker` has no prices in [start, end)."""
+    if history_range is None:
+        return f"{ticker}: Yahoo Finance has no data for this symbol. Check the spelling (e.g. BRK-B, not BRK.B)."
+    first, last = history_range
+    if first >= pd.Timestamp(end):
+        return f"{ticker}: started trading on {first:%b %d, %Y}, after the end date."
+    if last < pd.Timestamp(start):
+        return f"{ticker}: last traded on {last:%b %d, %Y}, before the start date (it may be delisted)."
+    return f"{ticker}: no prices between the start and end dates."
 
 
 def save_snapshot(prices: pd.DataFrame, path: Path) -> None:
