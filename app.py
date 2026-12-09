@@ -196,8 +196,14 @@ with st.sidebar:
                           help="Comma-separated Yahoo Finance symbols.")
     start = st.date_input("Start date", value=date.fromisoformat(config.START_DATE),
                           min_value=date(1990, 1, 1), max_value=date.today())
-    end = st.date_input("End date (exclusive)", value=date.fromisoformat(config.END_DATE),
-                        min_value=date(1990, 1, 2), max_value=date.today() + timedelta(days=1))
+    use_latest = st.toggle("Use latest data", value=False,
+                           help="Extend the end date to the most recent trading day instead of the study's 2025 cutoff.")
+    if use_latest:
+        end = date.today() + timedelta(days=1)  # end is exclusive, so this includes today
+        st.caption("End date: most recent trading day")
+    else:
+        end = st.date_input("End date (exclusive)", value=date.fromisoformat(config.END_DATE),
+                            min_value=date(1990, 1, 2), max_value=date.today() + timedelta(days=1))
     rf = st.slider("Risk-free rate", 0.0, 8.0, config.RISK_FREE_RATE * 100, 0.25, format="%.2f%%") / 100
 
     st.caption(
@@ -236,6 +242,11 @@ try:
 except Exception as err:
     st.error(f"Couldn't load prices. Check the ticker symbols and dates.\n\nDetails: {err}")
     st.stop()
+
+st.caption(
+    f"Data: {prices.index.min():%b %d, %Y} – {prices.index.max():%b %d, %Y} "
+    "(daily closing prices from Yahoo Finance)"
+)
 
 if source == "snapshot":
     st.info(
