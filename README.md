@@ -161,7 +161,9 @@ In the sidebar you can remove assets or type any Yahoo Finance ticker into the *
 
 - **Risk vs. return:** headline numbers, a growth-vs-volatility scatter plot colored by K-Means tier, Sharpe ratio rankings and the full metrics table.
 - **Price history:** growth of $1 and drawdown charts, with up to 3 assets highlighted.
-- **Optimal portfolio:** max-Sharpe weights and an in-sample backtest against an equal-weight portfolio and SPY.
+- **Optimal portfolio:** max-Sharpe weights and a backtest against an equal-weight portfolio and SPY, in one of two modes:
+  - **In-sample (hindsight):** one set of weights chosen with the whole period, then tested on that same period (the original study).
+  - **Walk-forward (out-of-sample):** the weights are re-solved yearly, quarterly or monthly using only past data (all of it, or the last 3 or 5 years) and held until the next re-optimization. A heatmap shows the weights chosen at each date. With the defaults, walk-forward max-Sharpe (Sharpe 1.01, Jan 2014 – Dec 2025) beats SPY (0.55) but trails a simple equal-weight portfolio (1.08); hindsight weights reach 1.38 over the same dates.
 - **Tableau dashboard:** the original dashboard, embedded.
 - **Methodology:** formulas, caveats and the original findings.
 
@@ -185,6 +187,12 @@ python -m growth_investing --end 2026-12-31 --save-snapshot      # refresh the a
 
 Defaults such as dates, risk-free rate, number of clusters and file names are set in `growth_investing/config.py`.
 
+Run the unit tests (standard library only, no network needed):
+
+```bash
+python -m unittest discover tests
+```
+
 ### Option C: Notebook (Google Colab)
 
 1. Open `growth_investing_project.ipynb` in **Google Colab**.
@@ -207,8 +215,10 @@ growth_investing/
 │   ├── extract.py         # Load tickers, download prices, save/load snapshot
 │   ├── metrics.py         # Daily returns, CAGR, volatility, Sharpe, max drawdown
 │   ├── clustering.py      # K-Means risk/reward tiers
-│   ├── optimization.py    # Mean-variance (max-Sharpe) portfolio via SLSQP
+│   ├── optimization.py    # Max-Sharpe portfolio via SLSQP + walk-forward backtest
 │   └── export.py          # Wide → long reshaping and merges for Tableau
+├── tests/
+│   └── test_walk_forward.py          # Unit tests: no look-ahead, schedule, constraints
 ├── data/
 │   └── prices_snapshot.csv           # Offline price snapshot for the app
 ├── .streamlit/config.toml # App theme
