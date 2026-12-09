@@ -51,7 +51,7 @@ st.set_page_config(page_title="Growth Investing: Mag-7 vs. Index Funds", page_ic
 # ---------------------------------------------------------------------------
 # Data + analysis (cached)
 # ---------------------------------------------------------------------------
-@st.cache_data(ttl=timedelta(hours=24), show_spinner="Fetching prices from Yahoo Finance...")
+@st.cache_data(ttl=timedelta(hours=1), show_spinner="Fetching prices from Yahoo Finance...")
 def fetch_live(tickers: tuple[str, ...], start: str, end: str) -> pd.DataFrame:
     # Failures raise and are not cached, so the next visit retries Yahoo.
     return download_prices(list(tickers), start, end)
