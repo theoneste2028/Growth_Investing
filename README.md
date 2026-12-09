@@ -157,7 +157,7 @@ pip install -r requirements.txt
 streamlit run app.py
 ```
 
-In the sidebar you can choose assets (or add any Yahoo Finance ticker), change the date range and set the risk-free rate. Turn on **Use latest data** to extend the analysis to the most recent trading day. The app has five tabs:
+In the sidebar you can remove assets or type any Yahoo Finance ticker into the **Assets** box and press Enter to add it, change the date range and set the risk-free rate. Turn on **Use latest data** to extend the analysis to the most recent trading day. The app has five tabs:
 
 - **Risk vs. return:** headline numbers, a growth-vs-volatility scatter plot colored by K-Means tier, Sharpe ratio rankings and the full metrics table.
 - **Price history:** growth of $1 and drawdown charts, with up to 3 assets highlighted.
