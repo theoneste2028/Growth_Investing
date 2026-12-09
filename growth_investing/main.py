@@ -1,19 +1,19 @@
 """Run the full Growth Investing pipeline.
 
-    python src/main.py                     # defaults from config.py
-    python src/main.py --output-dir out    # custom output folder
-    python src/main.py --start 2015-01-01  # custom timeframe
+    python -m growth_investing                     # defaults from config.py
+    python -m growth_investing --output-dir out    # custom output folder
+    python -m growth_investing --start 2015-01-01  # custom timeframe
 """
 
 import argparse
 from pathlib import Path
 
-import config
-from clustering import cluster_assets
-from export import attach_metrics, to_long_format
-from extract import download_prices, load_tickers
-from metrics import compute_risk_metrics, daily_returns
-from optimization import max_sharpe_portfolio
+from . import config
+from .clustering import cluster_assets
+from .export import attach_metrics, to_long_format
+from .extract import download_prices, load_tickers, save_snapshot
+from .metrics import compute_risk_metrics, daily_returns
+from .optimization import max_sharpe_portfolio
 
 
 def parse_args() -> argparse.Namespace:
@@ -23,6 +23,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--start", default=config.START_DATE, help="start date (YYYY-MM-DD)")
     parser.add_argument("--end", default=config.END_DATE, help="end date, exclusive (YYYY-MM-DD)")
     parser.add_argument("--risk-free-rate", type=float, default=config.RISK_FREE_RATE)
+    parser.add_argument("--save-snapshot", action="store_true",
+                        help=f"also save prices to {config.SNAPSHOT_FILE.relative_to(config.PROJECT_ROOT)} for the web app")
     return parser.parse_args()
 
 
@@ -36,6 +38,8 @@ def main() -> None:
     tickers = load_tickers(args.tickers)
     prices = download_prices(tickers, args.start, args.end)
     prices.to_csv(out / config.RAW_PRICES_CSV)
+    if args.save_snapshot:
+        save_snapshot(prices, config.SNAPSHOT_FILE)
 
     # 2. Risk & performance metrics
     returns = daily_returns(prices)
