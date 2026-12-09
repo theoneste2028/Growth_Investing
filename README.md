@@ -118,7 +118,7 @@ The optimizer rejected equal-weight diversification and the index funds. It chos
 
 ## Outputs
 
-All files are written to `output/` by the scripts, or to `MyDrive/DE200_Project/` by the Colab notebook:
+All files are written to `output/` by the CLI pipeline, or to `MyDrive/DE200_Project/` by the Colab notebook:
 
 | File | Description |
 |---|---|
@@ -134,49 +134,73 @@ All files are written to `output/` by the scripts, or to `MyDrive/DE200_Project/
 - **Data:** `yfinance` (Yahoo Finance)
 - **ML:** `scikit-learn` (`KMeans`, `StandardScaler`)
 - **Optimization:** `scipy.optimize` (SLSQP)
-- **Visualization:** Tableau Public
-- **Environment:** Python scripts (local) or Google Colab + Google Drive (notebook)
+- **Visualization:** Tableau Public, Plotly
+- **Web app:** Streamlit
+- **Environment:** Python package (local), Streamlit app, or Google Colab + Google Drive (notebook)
 
 ## How to Run
 
-### Option A: Python scripts (local)
+### Option A: Interactive web app (Streamlit)
 
 ```bash
 pip install -r requirements.txt
-python src/main.py
+streamlit run app.py
+```
+
+In the sidebar you can choose assets (or add any Yahoo Finance ticker), change the date range and set the risk-free rate. The app has five tabs:
+
+- **Risk vs. return:** headline numbers, a growth-vs-volatility scatter plot colored by K-Means tier, Sharpe ratio rankings and the full metrics table.
+- **Price history:** growth of $1 and drawdown charts, with up to 3 assets highlighted.
+- **Optimal portfolio:** max-Sharpe weights and an in-sample backtest against an equal-weight portfolio and SPY.
+- **Tableau dashboard:** the original dashboard, embedded.
+- **Methodology:** formulas, caveats and the original findings.
+
+Prices are cached for 24 hours. If Yahoo Finance can't be reached, the app uses the price snapshot in `data/prices_snapshot.csv`.
+
+### Option B: Python pipeline (command line)
+
+```bash
+pip install -r requirements.txt
+python -m growth_investing
 ```
 
 The pipeline prints the metrics, cluster tiers and optimal weights, then writes all CSVs to `output/`. Optional flags:
 
 ```bash
-python src/main.py --start 2015-01-01 --end 2026-01-01   # custom timeframe
-python src/main.py --tickers my_tickers.txt              # custom asset universe
-python src/main.py --output-dir results --risk-free-rate 0.045
+python -m growth_investing --start 2015-01-01 --end 2026-01-01   # custom timeframe
+python -m growth_investing --tickers my_tickers.txt              # custom asset universe
+python -m growth_investing --output-dir results --risk-free-rate 0.045
+python -m growth_investing --end 2026-12-31 --save-snapshot      # refresh the app's offline snapshot
 ```
 
-Defaults such as dates, risk-free rate, number of clusters and file names are set in `src/config.py`.
+Defaults such as dates, risk-free rate, number of clusters and file names are set in `growth_investing/config.py`.
 
-### Option B: Notebook (Google Colab)
+### Option C: Notebook (Google Colab)
 
 1. Open `growth_investing_project.ipynb` in **Google Colab**.
 2. Create the folder `MyDrive/DE200_Project/` in Google Drive and upload `tickers.txt` to it.
 3. Run all cells in order. The first cell installs `yfinance` and mounts Google Drive.
 4. The CSV outputs appear in `MyDrive/DE200_Project/`.
 
-Either way, connect `historical_prices_20yr_tableau_ready.csv` and `optimized_mag7_weights.csv` to Tableau to rebuild the dashboard.
+With Option B or C, connect `historical_prices_20yr_tableau_ready.csv` and `optimized_mag7_weights.csv` to Tableau to rebuild the dashboard.
 
 ## Repository Structure
 
 ```
 growth_investing/
-├── src/
-│   ├── main.py            # Entry point: runs the full pipeline (CLI)
+├── app.py                 # Streamlit web app
+├── growth_investing/      # Analysis package, shared by the app and the CLI
+│   ├── __main__.py        # Enables `python -m growth_investing`
+│   ├── main.py            # CLI pipeline: extract → metrics → ML → optimization → export
 │   ├── config.py          # Dates, risk-free rate, K-Means settings, file names
-│   ├── extract.py         # Load tickers, download prices via yfinance
+│   ├── extract.py         # Load tickers, download prices, save/load snapshot
 │   ├── metrics.py         # Daily returns, CAGR, volatility, Sharpe, max drawdown
 │   ├── clustering.py      # K-Means risk/reward tiers
 │   ├── optimization.py    # Mean-variance (max-Sharpe) portfolio via SLSQP
 │   └── export.py          # Wide → long reshaping and merges for Tableau
+├── data/
+│   └── prices_snapshot.csv           # Offline price snapshot for the app
+├── .streamlit/config.toml # App theme
 ├── growth_investing_project.ipynb   # Original notebook (narrative + code)
 ├── tickers.txt            # Asset universe (one ticker per line)
 ├── requirements.txt
