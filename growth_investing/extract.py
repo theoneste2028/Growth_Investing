@@ -27,3 +27,19 @@ def download_prices(tickers: list[str], start: str, end: str) -> pd.DataFrame:
         raise RuntimeError(f"No price data returned for: {', '.join(missing)}")
 
     return prices
+
+
+def save_snapshot(prices: pd.DataFrame, path: Path) -> None:
+    """Write wide prices to CSV so the web app can run without Yahoo Finance."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    prices.to_csv(path, index_label="Date")
+
+
+def load_snapshot(path: Path, tickers: list[str], start: str, end: str) -> pd.DataFrame:
+    """Read a saved price snapshot, restricted to `tickers` and [start, end)."""
+    prices = pd.read_csv(path, index_col="Date", parse_dates=True)
+    missing = [t for t in tickers if t not in prices.columns]
+    if missing:
+        raise RuntimeError(f"Not in the offline snapshot: {', '.join(missing)}")
+    window = (prices.index >= pd.Timestamp(start)) & (prices.index < pd.Timestamp(end))
+    return prices.loc[window, tickers].dropna(how="all")
