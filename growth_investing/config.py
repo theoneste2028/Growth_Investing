@@ -7,6 +7,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 # Inputs / outputs
 TICKERS_FILE = PROJECT_ROOT / "tickers.txt"
 OUTPUT_DIR = PROJECT_ROOT / "output"
+SNAPSHOT_FILE = PROJECT_ROOT / "data" / "prices_snapshot.csv"  # offline fallback for the web app
 
 # Timeframe (end date is exclusive, so data runs through 2025-12-31)
 START_DATE = "2006-01-01"
