@@ -2,6 +2,10 @@
 
 **DE200 Class Project** · Group: *Growth Investing* · Gunn Kim & Theoneste Ndahimana
 
+[![Open in Streamlit](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://growth-investing.streamlit.app/)
+
+🚀 **[Live App](https://growth-investing.streamlit.app/)**: rerun the analysis with your own assets, dates and risk-free rate
+
 📊 **[Interactive Tableau Dashboard](https://public.tableau.com/views/DE_200ProjectVisualizations/InteractiveDashboard?:language=en-US&:sid=&:redirect=auth&:display_count=n&:origin=viz_share_link)**
 
 ---
