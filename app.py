@@ -376,7 +376,7 @@ st.markdown(
     "or do broad index funds like **SPY** and **QQQ** deliver better risk-adjusted performance? "
     "Change the assets, dates or risk-free rate in the sidebar to rerun the analysis."
 )
-st.caption("DE200 class project by Gunn Kim & Theoneste Ndahimana · For education only, not investment advice.")
+st.caption("DE200 class project by Theoneste Ndahimana · For education only, not investment advice.")
 
 if len(tickers) < config.N_CLUSTERS:
     st.warning(f"Select at least {config.N_CLUSTERS} assets to run the clustering and optimization.")
@@ -675,7 +675,7 @@ with tab_opt:
 # ---------------------------------------------------------------------------
 with tab_tab:
     st.markdown(
-        f"The original interactive dashboard, built in Tableau by Gunn Kim. "
+        f"The original interactive dashboard, built in Tableau by Theoneste Ndahimana."
         f"[Open it in a new tab]({TABLEAU_URL}) if it doesn't load below."
     )
     st.iframe(TABLEAU_EMBED_URL, height=900)
