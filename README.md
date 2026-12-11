@@ -161,9 +161,11 @@ In the sidebar you can remove assets or type any Yahoo Finance ticker into the *
 
 - **Risk vs. return:** headline numbers, a growth-vs-volatility scatter plot colored by K-Means tier, Sharpe ratio rankings and the full metrics table.
 - **Price history:** growth of $1 and drawdown charts, with up to 3 assets highlighted.
-- **Optimal portfolio:** max-Sharpe weights and a backtest against an equal-weight portfolio and SPY, in one of two modes:
-  - **In-sample (hindsight):** one set of weights chosen with the whole period, then tested on that same period (the original study).
-  - **Walk-forward (out-of-sample):** the weights are re-solved yearly, quarterly or monthly using only past data (all of it, or the last 3 or 5 years) and held until the next re-optimization. A heatmap shows the weights chosen at each date. With the defaults, walk-forward max-Sharpe (Sharpe 1.01, Jan 2014 – Dec 2025) beats SPY (0.55) but trails a simple equal-weight portfolio (1.08); hindsight weights reach 1.38 over the same dates.
+- **Optimal portfolio:** max-Sharpe weights and a backtest against an equal-weight portfolio and SPY.
+  - **Backtest period:** a date slider picks the window to backtest; every strategy starts with $1 on its first day.
+  - **Animated replay:** press **▶ Play** to watch the backtest unfold day by day, with each line labeled by its current value. You can also Pause, Replay, drag the date scrubber under the chart, and pick the animation speed.
+  - **In-sample (hindsight):** one set of weights fit on the chosen period, then tested on that same period (the original study).
+  - **Walk-forward (out-of-sample):** the weights are re-solved yearly, quarterly or monthly using only past data (all of it, or the last 3 or 5 years), including history from before the backtest period. They are held until the next re-optimization. A heatmap shows the weights chosen at each date. With the defaults, walk-forward max-Sharpe (Sharpe 1.01, Jan 2014 – Dec 2025) beats SPY (0.55) but trails a simple equal-weight portfolio (1.08); weights fit with hindsight on the same dates reach 1.42.
 - **Tableau dashboard:** the original dashboard, embedded.
 - **Methodology:** formulas, caveats and the original findings.
 
