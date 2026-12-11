@@ -675,7 +675,7 @@ with tab_opt:
 # ---------------------------------------------------------------------------
 with tab_tab:
     st.markdown(
-        f"The original interactive dashboard, built in Tableau by Theoneste Ndahimana."
+        f"The original interactive dashboard, built in Tableau by Theoneste Ndahimana. "
         f"[Open it in a new tab]({TABLEAU_URL}) if it doesn't load below."
     )
     st.iframe(TABLEAU_EMBED_URL, height=900)
