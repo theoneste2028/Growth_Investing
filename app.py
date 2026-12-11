@@ -23,7 +23,6 @@ from growth_investing.extract import (
 from growth_investing.metrics import (
     compute_risk_metrics,
     daily_returns,
-    portfolio_growth,
     series_stats,
 )
 from growth_investing.optimization import max_sharpe_portfolio, walk_forward_backtest
@@ -57,6 +56,9 @@ REBALANCE_OPTIONS = {"Yearly": "Y", "Quarterly": "Q", "Monthly": "M"}
 LOOKBACK_OPTIONS = {"All past data (expanding)": None, "Last 5 years": 5, "Last 3 years": 3}
 WF_NAME = "Walk-forward max-Sharpe"
 HINDSIGHT_NAME = "Max-Sharpe (hindsight)"
+MIN_BACKTEST_DAYS = 60  # about 3 months of trading days
+ANIMATION_FRAMES = 120
+ANIMATION_SPEEDS = {"Slow": 120, "Normal": 60, "Fast": 25}  # milliseconds per frame
 
 st.set_page_config(page_title="Growth Investing: Mag-7 vs. Index Funds", page_icon="📈", layout="wide")
 
@@ -112,48 +114,40 @@ def run_analysis(prices: pd.DataFrame, tickers: tuple[str, ...], rf: float) -> d
     returns = daily_returns(prices)[list(tickers)]
     metrics = compute_risk_metrics(prices[list(tickers)], returns, rf, days)
     clustered = cluster_assets(metrics, config.N_CLUSTERS, config.RANDOM_STATE, config.CLUSTER_LABELS)
-    weights = max_sharpe_portfolio(returns, rf, days)
-
-    w = weights.set_index("Ticker")["Optimal_Weight"]
-    equal = pd.Series(1 / len(tickers), index=list(tickers))
-    strategies = {"Max-Sharpe portfolio": w, "Equal-weight": equal}
-    if "SPY" in tickers:
-        strategies["SPY only"] = pd.Series({"SPY": 1.0})
-
-    growth, stats = {}, {}
-    for name, wts in strategies.items():
-        daily = returns @ wts.reindex(returns.columns).fillna(0.0)
-        growth[name] = portfolio_growth(returns, wts)
-        stats[name] = series_stats(daily, rf, days)
-
-    return {
-        "returns": returns,
-        "clustered": clustered,
-        "weights": weights,
-        "growth": pd.DataFrame(growth),
-        "strategy_stats": pd.DataFrame(stats).T,
-    }
+    return {"returns": returns, "clustered": clustered}
 
 
 @st.cache_data(show_spinner="Running the walk-forward backtest...")
 def run_walk_forward(
-    returns: pd.DataFrame, rf: float, rebalance: str, lookback_years: int | None, hindsight: pd.Series
-) -> dict:
-    """Out-of-sample max-Sharpe backtest, compared with fixed-weight strategies over the same dates."""
-    days = config.TRADING_DAYS_PER_YEAR
-    wf_daily, wf_weights = walk_forward_backtest(returns, rf, days, rebalance, lookback_years)
-    oos = returns.loc[wf_daily.index]
+    returns: pd.DataFrame, rf: float, rebalance: str, lookback_years: int | None
+) -> tuple[pd.Series, pd.DataFrame]:
+    return walk_forward_backtest(returns, rf, config.TRADING_DAYS_PER_YEAR, rebalance, lookback_years)
 
-    daily = {
-        WF_NAME: wf_daily,
-        "Equal-weight": oos.mean(axis=1),
-        HINDSIGHT_NAME: oos @ hindsight.reindex(oos.columns).fillna(0.0),
-    }
-    if "SPY" in oos.columns:
-        daily["SPY only"] = oos["SPY"]
+
+@st.cache_data(show_spinner="Running the backtest...")
+def compare_strategies(
+    returns: pd.DataFrame, rf: float, start: pd.Timestamp, end: pd.Timestamp, wf_daily: pd.Series | None = None
+) -> dict:
+    """Backtest each strategy over [start, end], all rebalanced daily.
+
+    The hindsight max-Sharpe weights are fit on that same window. The walk-forward
+    returns (if given) were produced earlier using only data before each rebalance.
+    """
+    days = config.TRADING_DAYS_PER_YEAR
+    period = returns.loc[start:end]
+    weights = max_sharpe_portfolio(period, rf, days)
+    hindsight = weights.set_index("Ticker")["Optimal_Weight"]
+
+    daily = {}
+    if wf_daily is not None:
+        daily[WF_NAME] = wf_daily.loc[start:end]
+    daily[HINDSIGHT_NAME] = period @ hindsight.reindex(period.columns)
+    daily["Equal-weight"] = period.mean(axis=1)
+    if "SPY" in period.columns:
+        daily["SPY only"] = period["SPY"]
 
     return {
-        "weights": wf_weights,
+        "weights": weights,
         "growth": pd.DataFrame({name: (1 + d).cumprod() for name, d in daily.items()}),
         "strategy_stats": pd.DataFrame({name: series_stats(d, rf, days) for name, d in daily.items()}).T,
     }
@@ -217,6 +211,97 @@ def line_chart(df: pd.DataFrame, highlight: list[str], y_title: str, log: bool, 
         fig.update_yaxes(type="log", tickvals=ticks)
     fig.update_yaxes(tickformat=tick_fmt)
     return fig
+
+
+def spread_labels(ys: list[float], min_gap: float) -> list[float]:
+    """Nudge label positions apart (same units as `ys`) so stacked labels don't overlap."""
+    order = np.argsort(ys)
+    out = list(ys)
+    for prev, cur in zip(order, order[1:]):
+        out[cur] = max(out[cur], out[prev] + min_gap)
+    return out
+
+
+def animated_growth_chart(g: pd.DataFrame, highlight: list[str], frame_ms: int) -> go.Figure:
+    """Growth-of-$1 chart (log scale) that replays the backtest with Play/Pause/Replay and a date scrubber.
+
+    It opens on the finished chart; each frame redraws the lines up to that day,
+    with labels showing every highlighted strategy's current value.
+    """
+    fig = line_chart(g, highlight, "Value of $1 invested", log=True, fmt="$,.2f", tick_fmt="$,.2~f")
+    names = [trace.name for trace in fig.data]
+    lo, hi = np.log10(np.nanmin(g.to_numpy())), np.log10(np.nanmax(g.to_numpy()))
+    pad = max(hi - lo, 0.1) * 0.05
+    fig.update_yaxes(range=[lo - pad, hi + pad])  # fixed axes so the view doesn't jump while playing
+    gap = (hi - lo + 2 * pad) * 0.06
+
+    def annotations(upto: pd.DataFrame) -> list[dict]:
+        last = upto.ffill().iloc[-1]
+        ys = spread_labels([np.log10(last[n]) for n in highlight], gap)
+        labels = [
+            dict(x=upto.index[-1], y=y, yref="y", text=f"<b>{n}</b> ${last[n]:,.2f}", showarrow=False,
+                 xanchor="left", xshift=6, font=dict(color=INK, size=12))
+            for n, y in zip(highlight, ys)
+        ]
+        date = dict(x=0.01, y=0.99, xref="paper", yref="paper", xanchor="left", yanchor="top", showarrow=False,
+                    text=f"{upto.index[-1]:%b %d, %Y}", font=dict(color=INK_2, size=20))
+        return labels + [date]
+
+    step = max(1, len(g) // 400)  # thin the animation frames; the last frame is full detail
+    cuts = sorted(set(np.linspace(2, len(g), min(ANIMATION_FRAMES, len(g) - 1)).astype(int)))
+    frames = []
+    for k in cuts:
+        upto = g.iloc[:k]
+        shown = upto if k == len(g) else pd.concat([upto.iloc[:-1:step], upto.iloc[[-1]]])
+        frames.append(go.Frame(
+            name=str(k),
+            data=[go.Scatter(x=shown.index, y=shown[n]) for n in names],
+            traces=list(range(len(names))),
+            layout=dict(annotations=annotations(upto)),
+        ))
+    fig.frames = frames
+
+    play = {"frame": {"duration": frame_ms, "redraw": True}, "transition": {"duration": 0}, "mode": "immediate"}
+    every = max(1, len(frames) // 6)
+    label_room = 30 + 8 * max(len(n) + 10 for n in highlight)
+    fig.layout.annotations = annotations(g)  # replace line_chart's name-only labels
+    fig.update_layout(
+        height=560,
+        margin=dict(r=label_room, t=60, b=90),
+        updatemenus=[dict(
+            type="buttons", direction="left", showactive=False, x=0, y=1.03, xanchor="left", yanchor="bottom",
+            pad=dict(t=0, r=10), font=dict(color=INK, size=12), bgcolor="#ffffff", bordercolor=MUTED,
+            buttons=[
+                dict(label="▶ Play", method="animate", args=[None, {**play, "fromcurrent": True}]),
+                dict(label="⏸ Pause", method="animate",
+                     args=[[None], {"frame": {"duration": 0, "redraw": False}, "mode": "immediate"}]),
+                dict(label="↺ Replay", method="animate", args=[[f.name for f in frames], play]),
+            ],
+        )],
+        sliders=[dict(
+            active=len(frames) - 1, x=0, len=1, y=-0.07, xanchor="left", yanchor="top",
+            pad=dict(t=0, b=0), currentvalue=dict(visible=False), font=dict(color=INK_2, size=11),
+            bgcolor=GRID, bordercolor=MUTED, activebgcolor=SERIES[0], tickcolor=MUTED,
+            steps=[dict(
+                method="animate", label=f"{g.index[int(f.name) - 1]:%b %Y}" if i % every == 0 else "",
+                args=[[f.name], {"frame": {"duration": 0, "redraw": True}, "mode": "immediate",
+                                 "transition": {"duration": 0}}],
+            ) for i, f in enumerate(frames)],
+        )],
+    )
+    return fig
+
+
+def backtest_period(first: pd.Timestamp, last: pd.Timestamp) -> tuple[pd.Timestamp, pd.Timestamp, int]:
+    """Date-range slider for the backtest window plus an animation-speed control."""
+    c1, c2 = st.columns([4, 1])
+    lo, hi = first.date(), last.date()
+    start_d, end_d = c1.slider(
+        "Backtest period", min_value=lo, max_value=hi, value=(lo, hi), format="MMM D, YYYY",
+        help="Drag either end to backtest a shorter window. Every strategy starts with $1 on the first day.",
+    )
+    speed = c2.select_slider("Animation speed", list(ANIMATION_SPEEDS), value="Normal")
+    return pd.Timestamp(start_d), pd.Timestamp(end_d), ANIMATION_SPEEDS[speed]
 
 
 PCT_COLS = ["CAGR", "Volatility", "Max Drawdown"]
@@ -366,7 +451,6 @@ except Exception as err:
 
 returns = result["returns"]
 clustered = result["clustered"]
-weights = result["weights"]
 if len(returns) < 60:
     st.warning("Fewer than 60 trading days overlap across these assets, so the results won't be meaningful.")
 
@@ -477,35 +561,45 @@ with tab_opt:
     )
 
     if mode == "In-sample (hindsight)":
-        left, right = st.columns([2, 3], gap="large")
+        bt_start, bt_end, frame_ms = backtest_period(returns.index.min(), returns.index.max())
+        if len(returns.loc[bt_start:bt_end]) < MIN_BACKTEST_DAYS:
+            st.warning("Choose a backtest period of at least 3 months.")
+        else:
+            cmp = compare_strategies(returns, rf, bt_start, bt_end)
+            left, right = st.columns([2, 3], gap="large")
 
-        with left:
-            st.subheader("Max-Sharpe weights")
-            w = weights.set_index("Ticker")["Optimal_Weight"].sort_values()
-            fig = go.Figure(go.Bar(
-                x=w, y=w.index, orientation="h",
-                marker=dict(color=SERIES[0], cornerradius=4),
-                text=[pct(v) for v in w], textposition="outside", textfont=dict(color=INK),
-                hovertemplate="%{y}: %{x:.2%}<extra></extra>",
-            ))
-            style(fig, x_title="Portfolio weight")
-            fig.update_layout(bargap=0.35, showlegend=False)
-            fig.update_xaxes(tickformat=".0%", range=[0, max(w.max() * 1.25, 0.1)])
-            show(fig)
-            st.caption("Long-only, fully invested. Solved with SciPy's SLSQP by maximizing the Sharpe ratio.")
+            with left:
+                st.subheader("Max-Sharpe weights")
+                w = cmp["weights"].set_index("Ticker")["Optimal_Weight"].sort_values()
+                fig = go.Figure(go.Bar(
+                    x=w, y=w.index, orientation="h",
+                    marker=dict(color=SERIES[0], cornerradius=4),
+                    text=[pct(v) for v in w], textposition="outside", textfont=dict(color=INK),
+                    hovertemplate="%{y}: %{x:.2%}<extra></extra>",
+                ))
+                style(fig, height=380, x_title="Portfolio weight")
+                fig.update_layout(bargap=0.35, showlegend=False)
+                fig.update_xaxes(tickformat=".0%", range=[0, max(w.max() * 1.25, 0.1)])
+                show(fig)
+                st.caption(
+                    f"Fit on {bt_start:%b %d, %Y} – {bt_end:%b %d, %Y}. Long-only, fully invested. "
+                    "Solved with SciPy's SLSQP by maximizing the Sharpe ratio."
+                )
 
-        with right:
-            st.subheader("Backtest: growth of $1 (log scale)")
-            g = result["growth"]
-            show(line_chart(g, list(g.columns), "Value of $1 invested", log=True, fmt="$,.2f", tick_fmt="$,.2~f"))
-            st.caption(
-                "⚠️ **In-sample backtest.** The weights were chosen using this same price history, so the "
-                "max-Sharpe line shows the best mix in hindsight, not a strategy you could have known in advance. "
-                "Portfolios are rebalanced daily. Switch to **Walk-forward** above for an out-of-sample test."
-            )
+            with right:
+                st.subheader("Strategy comparison")
+                st.dataframe(as_percent(cmp["strategy_stats"]), width="stretch", column_config=METRIC_COLUMNS)
+                st.caption(
+                    "⚠️ **In-sample backtest.** The weights were chosen using this same price history, so the "
+                    "max-Sharpe line shows the best mix in hindsight, not a strategy you could have known in "
+                    "advance. Portfolios are rebalanced daily. Switch to **Walk-forward** above for an "
+                    "out-of-sample test."
+                )
 
-        st.subheader("Strategy comparison")
-        st.dataframe(as_percent(result["strategy_stats"]), width="stretch", column_config=METRIC_COLUMNS)
+            st.subheader(f"Backtest: growth of $1, {bt_start:%b %Y} – {bt_end:%b %Y} (log scale)")
+            g = cmp["growth"]
+            show(animated_growth_chart(g, list(g.columns), frame_ms))
+            st.caption("Press **▶ Play** to replay the backtest day by day, or drag the date slider under the chart.")
 
     else:
         c1, c2 = st.columns(2)
@@ -515,58 +609,66 @@ with tab_opt:
                                       help="Which past returns each re-optimization may use.")
         rebalance = REBALANCE_OPTIONS[freq_label]
 
-        hindsight = weights.set_index("Ticker")["Optimal_Weight"]
         try:
-            wf = run_walk_forward(returns, rf, rebalance, LOOKBACK_OPTIONS[lookback_label], hindsight)
+            wf_daily, wf_weights = run_walk_forward(returns, rf, rebalance, LOOKBACK_OPTIONS[lookback_label])
         except ValueError:
             st.warning(
                 "Walk-forward needs at least one year of overlapping history before its first "
                 "re-optimization. Choose an earlier start date or a shorter training window."
             )
         else:
-            g, wf_weights = wf["growth"], wf["weights"]
-            oos_start, oos_end = g.index.min(), g.index.max()
+            bt_start, bt_end, frame_ms = backtest_period(wf_daily.index.min(), wf_daily.index.max())
+            if len(wf_daily.loc[bt_start:bt_end]) < MIN_BACKTEST_DAYS:
+                st.warning("Choose a backtest period of at least 3 months.")
+            else:
+                cmp = compare_strategies(returns, rf, bt_start, bt_end, wf_daily)
+                g = cmp["growth"]
 
-            st.subheader(f"Out-of-sample growth of $1, {oos_start:%b %Y} – {oos_end:%b %Y} (log scale)")
-            highlight = [c for c in g.columns if c != HINDSIGHT_NAME]
-            show(line_chart(g, highlight, "Value of $1 invested", log=True, fmt="$,.2f", tick_fmt="$,.2~f"))
-            st.caption(
-                f"On the first trading day of each {freq_label.lower().removesuffix('ly')}, "
-                f"the weights are re-solved using only returns from before that day, then held (rebalanced daily) "
-                f"until the next re-optimization. The first year of overlapping data is used only for training. "
-                f"The gray line applies the hindsight weights to the same dates for reference."
-            )
+                st.subheader(f"Out-of-sample growth of $1, {bt_start:%b %Y} – {bt_end:%b %Y} (log scale)")
+                highlight = [c for c in g.columns if c != HINDSIGHT_NAME]
+                show(animated_growth_chart(g, highlight, frame_ms))
+                st.caption(
+                    f"Press **▶ Play** to replay the backtest day by day. On the first trading day of each "
+                    f"{freq_label.lower().removesuffix('ly')}, the weights are re-solved using only returns from "
+                    f"before that day (including any history before the backtest period), then held (rebalanced "
+                    f"daily) until the next re-optimization. The earliest start allows a year of training data. "
+                    f"The gray line is the max-Sharpe mix fit on this same period with hindsight, for reference."
+                )
 
-            st.subheader("Strategy comparison (same out-of-sample dates)")
-            st.dataframe(as_percent(wf["strategy_stats"]), width="stretch", column_config=METRIC_COLUMNS)
+                st.subheader("Strategy comparison (same dates)")
+                st.dataframe(as_percent(cmp["strategy_stats"]), width="stretch", column_config=METRIC_COLUMNS)
 
-            st.subheader("Weights chosen at each re-optimization")
-            labels = wf_weights.index.to_period(rebalance).astype(str).tolist()
-            many = len(labels) > 30
-            fig = go.Figure(go.Heatmap(
-                z=wf_weights.to_numpy(), x=list(wf_weights.columns), y=labels,
-                zmin=0, zmax=1, xgap=2, ygap=0 if many else 2,
-                colorscale=[[0, "#f4f8fd"], [1, "#5c9fe8"]],
-                text=[[pct(v, 0) if v >= 0.005 else "" for v in row] for row in wf_weights.to_numpy()],
-                texttemplate="" if many else "%{text}", textfont=dict(color=INK, size=12),
-                hovertemplate="%{y} · %{x}: %{z:.1%}<extra></extra>",
-                colorbar=dict(title=dict(text="Weight", side="top"), tickformat=".0%", thickness=12),
-            ))
-            style(fig, height=min(900, 120 + (14 if many else 30) * len(labels)))
-            fig.update_yaxes(autorange="reversed", type="category", showgrid=False)
-            fig.update_xaxes(side="top", showgrid=False)
-            show(fig)
+                # Re-optimizations inside the period, plus the one already in force on its first day
+                in_force = wf_weights.index[wf_weights.index <= bt_start].max()
+                shown_weights = wf_weights.loc[in_force:bt_end]
 
-            with st.expander("Show weights table"):
-                table = wf_weights.copy()
-                table.index = labels
-                st.dataframe(table * 100, width="stretch",
-                             column_config={t: st.column_config.NumberColumn(format="%.1f%%") for t in table.columns})
+                st.subheader("Weights chosen at each re-optimization")
+                labels = shown_weights.index.to_period(rebalance).astype(str).tolist()
+                many = len(labels) > 30
+                fig = go.Figure(go.Heatmap(
+                    z=shown_weights.to_numpy(), x=list(shown_weights.columns), y=labels,
+                    zmin=0, zmax=1, xgap=2, ygap=0 if many else 2,
+                    colorscale=[[0, "#f4f8fd"], [1, "#5c9fe8"]],
+                    text=[[pct(v, 0) if v >= 0.005 else "" for v in row] for row in shown_weights.to_numpy()],
+                    texttemplate="" if many else "%{text}", textfont=dict(color=INK, size=12),
+                    hovertemplate="%{y} · %{x}: %{z:.1%}<extra></extra>",
+                    colorbar=dict(title=dict(text="Weight", side="top"), tickformat=".0%", thickness=12),
+                ))
+                style(fig, height=min(900, 120 + (14 if many else 30) * len(labels)))
+                fig.update_yaxes(autorange="reversed", type="category", showgrid=False)
+                fig.update_xaxes(side="top", showgrid=False)
+                show(fig)
 
-            st.caption(
-                "⚠️ The weights use only past data, but the list of assets was still picked in hindsight "
-                "(today's winners), and trading costs and taxes are ignored, so real results would be lower."
-            )
+                with st.expander("Show weights table"):
+                    table = shown_weights.copy()
+                    table.index = labels
+                    st.dataframe(table * 100, width="stretch",
+                                 column_config={t: st.column_config.NumberColumn(format="%.1f%%") for t in table.columns})
+
+                st.caption(
+                    "⚠️ The weights use only past data, but the list of assets was still picked in hindsight "
+                    "(today's winners), and trading costs and taxes are ignored, so real results would be lower."
+                )
 
 # ---------------------------------------------------------------------------
 # Tab: Tableau
