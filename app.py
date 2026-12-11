@@ -540,7 +540,7 @@ with tab_hist:
     )
 
     growth = (1 + returns).cumprod()
-    st.subheader("Growth of $1 (log scale)")
+    st.subheader("Growth of $1 invested")
     show(line_chart(growth, highlight, "Value of $1 invested", log=True, fmt="$,.2f", tick_fmt="$,.2~f"))
 
     drawdowns = growth / growth.cummax() - 1
@@ -596,7 +596,7 @@ with tab_opt:
                     "out-of-sample test."
                 )
 
-            st.subheader(f"Backtest: growth of $1, {bt_start:%b %Y} – {bt_end:%b %Y} (log scale)")
+            st.subheader(f"Backtest: growth of $1, {bt_start:%b %Y} – {bt_end:%b %Y}")
             g = cmp["growth"]
             show(animated_growth_chart(g, list(g.columns), frame_ms))
             st.caption("Press **▶ Play** to replay the backtest day by day, or drag the date slider under the chart.")
@@ -624,7 +624,7 @@ with tab_opt:
                 cmp = compare_strategies(returns, rf, bt_start, bt_end, wf_daily)
                 g = cmp["growth"]
 
-                st.subheader(f"Out-of-sample growth of $1, {bt_start:%b %Y} – {bt_end:%b %Y} (log scale)")
+                st.subheader(f"Out-of-sample growth of $1, {bt_start:%b %Y} – {bt_end:%b %Y}")
                 highlight = [c for c in g.columns if c != HINDSIGHT_NAME]
                 show(animated_growth_chart(g, highlight, frame_ms))
                 st.caption(
