@@ -428,7 +428,7 @@ whether a holding's growth is worth the ride. Each tab answers one question:
 
 | Tab | Question it answers |
 |---|---|
-| **Risk vs. return** | Which assets paid the most *for the risk they carried*, and which ones behave alike? |
+| **Risk vs. return** | Which assets paid the most *for the risk they carried*, and which ones have similar risk profiles? |
 | **Price history** | How deep did each asset fall, and how long did it take to recover? Could you have held on? |
 | **Optimal portfolio** | How much better is the "perfect" mix than a simple one, and how much of that edge is just hindsight? |
 | **Methodology** | How every number is calculated, and what this tool *can't* tell you. |
