@@ -136,12 +136,18 @@ def history_ranges(tickers: tuple[str, ...]) -> dict:
 
 
 @st.cache_data(show_spinner="Running the analysis...")
-def run_analysis(prices: pd.DataFrame, tickers: tuple[str, ...], rf: RiskFreeRate) -> dict:
+def run_analysis(prices: pd.DataFrame, tickers: tuple[str, ...], rf: RiskFreeRate, full_history: bool) -> dict:
+    """Shared-window returns (every asset trading), each asset's own returns, and the clustered metrics.
+
+    With `full_history`, each asset's volatility, drawdown and Sharpe ratio use all of its own trading
+    days; otherwise only the shared window, as in the original study. CAGR always uses its own history.
+    """
     days = config.TRADING_DAYS_PER_YEAR
     returns = daily_returns(prices)[list(tickers)]
-    metrics = compute_risk_metrics(prices[list(tickers)], returns, rf, days)
+    own = prices[list(tickers)].ffill().pct_change(fill_method=None).iloc[1:]  # NaN before each listing
+    metrics = compute_risk_metrics(prices[list(tickers)], own if full_history else returns, rf, days)
     clustered = cluster_assets(metrics, config.N_CLUSTERS, config.RANDOM_STATE, config.CLUSTER_LABELS)
-    return {"returns": returns, "clustered": clustered}
+    return {"returns": returns, "own": own, "clustered": clustered}
 
 
 @st.cache_data(show_spinner="Running the walk-forward backtest...")
@@ -188,14 +194,25 @@ def compare_strategies(
     """
     days = config.TRADING_DAYS_PER_YEAR
     period = returns.loc[start:end]
-    weights = optimize_portfolio(period, rf, days, objective, max_weight)
-
-    targets = {}
+    targets, weights = {}, None
     if wf_weights is not None:
         targets[wf_name(objective)] = wf_weights
-    targets[hindsight_name(objective)] = weights.set_index("Ticker")["Optimal_Weight"]
-    targets["Equal-weight"] = pd.Series(1 / period.shape[1], index=period.columns)
-    if "SPY" in period.columns:
+    if not period.isna().any().any():
+        weights = optimize_portfolio(period, rf, days, objective, max_weight)
+        targets[hindsight_name(objective)] = weights.set_index("Ticker")["Optimal_Weight"]
+        targets["Equal-weight"] = pd.Series(1 / period.shape[1], index=period.columns)
+    else:
+        # Some assets list during the period: no hindsight fit, and the equal split covers the
+        # assets trading at each re-optimization.
+        rows = {}
+        for date in wf_weights.index:
+            day = period.index[period.index.searchsorted(max(date, period.index[0]))] \
+                if date <= period.index[-1] else None
+            if day is not None:
+                trading = period.loc[day].notna()
+                rows[day] = trading / trading.sum()
+        targets["Equal-weight"] = pd.DataFrame(rows).T
+    if "SPY" in period.columns and period["SPY"].notna().all():
         targets["SPY only"] = pd.Series({"SPY": 1.0})
 
     sims = {name: simulate(period, t, rebalance, cost, trading_days=days) for name, t in targets.items()}
@@ -402,6 +419,7 @@ def months_between(a: pd.Timestamp, b: pd.Timestamp) -> str:
 
 def drawdown_story(name: str, value: pd.Series) -> str:
     """One sentence on an asset's worst fall: how deep, when, and how long until it got back to its peak."""
+    value = value.dropna()
     drawdown = value / value.cummax() - 1
     trough = drawdown.idxmin()
     peak = value.loc[:trough].idxmax()
@@ -451,6 +469,14 @@ with st.sidebar:
     else:
         end = st.date_input("End date (exclusive)", value=date.fromisoformat(config.END_DATE),
                             min_value=date(1990, 1, 2), max_value=date.today() + timedelta(days=1))
+    full_history = st.toggle(
+        "Each asset's full history", value=True,
+        help="**On:** each asset's volatility, drawdown, Sharpe ratio, correlations and charts use all of its own "
+             "trading days in the selected dates, and walk-forward backtests add a late listing once it has a "
+             "year of history. **Off:** everything uses only the dates when every selected asset traded (the "
+             "original study), so one late listing, like META in 2012, hides earlier years such as the 2008 "
+             "crash for all assets.",
+    )
     rf_mode = st.radio(
         "Risk-free rate", ["Fixed", "Historical T-bill"], horizontal=True,
         help="The return you could earn with almost no risk. The Sharpe ratio only credits an asset for growth "
@@ -475,8 +501,9 @@ with st.sidebar:
             st.warning(f"Treasury bill rates couldn't be loaded, so a fixed {fixed_rf:.0%} rate is used instead.")
 
     st.caption(
-        f"The defaults reproduce the original study: {config.START_DATE[:4]}–2025, "
-        f"9 assets, {config.RISK_FREE_RATE:.0%} risk-free rate."
+        f"The original study used {config.START_DATE[:4]}–2025, these 9 assets, a fixed "
+        f"{config.RISK_FREE_RATE:.0%} rate, **Each asset's full history** off, and daily rebalancing with no "
+        "trading costs."
     )
 
     st.subheader("Backtest assumptions")
@@ -612,12 +639,14 @@ if source == "snapshot":
     )
 
 try:
-    result = run_analysis(prices, tickers, rf)
+    result = run_analysis(prices, tickers, rf, full_history)
 except Exception as err:
     st.error(f"The analysis couldn't run on this selection: {err}")
     st.stop()
 
-returns = result["returns"]
+returns = result["returns"]  # shared window: dates when every asset traded
+# What per-asset charts, correlations and walk-forward use: each asset's own history, or the shared window
+asset_returns = result["own"] if full_history else returns
 clustered = result["clustered"]
 if len(returns) < 60:
     st.warning("Fewer than 60 trading days overlap across these assets, so the results won't be meaningful.")
@@ -714,12 +743,15 @@ with tab_rr:
         )
 
     st.subheader("Do they move together? Correlation of daily returns")
-    corr = returns.corr()
+    corr = asset_returns.corr()  # pairwise: each pair over the dates both traded
     pairs = corr.where(np.triu(np.ones(corr.shape, dtype=bool), k=1)).stack()
     (a1, b1), (a2, b2) = pairs.idxmax(), pairs.idxmin()
     st.info(
         f"💡 **Takeaway:** **{a1} and {b1}** moved together the most ({pairs.max():.2f}), so holding both adds "
-        f"little diversification. **{a2} and {b2}** moved together the least ({pairs.min():.2f}). The average "
+        f"little diversification. **{a2} and {b2}** "
+        + (f"tended to move in opposite directions ({pairs.min():.2f}), which is what cushions a portfolio in a "
+           "sell-off." if pairs.min() < 0 else f"moved together the least ({pairs.min():.2f}).")
+        + f" The average "
         f"pair scores {pairs.mean():.2f}"
         + (": these assets mostly rise and fall together, so a market drop hits nearly all of them at once."
            if pairs.mean() >= 0.5 else ".")
@@ -741,18 +773,28 @@ with tab_rr:
         "**How to read it:** 1 means two assets always moved in the same direction on the same days, 0 means "
         "no relationship, and negative means they tended to move in opposite directions. Real diversification "
         "comes from holdings with low correlation, such as bonds or other countries' stocks: add tickers like "
-        "TLT, GLD or VXUS in the sidebar to compare. Based on daily returns over the shared window."
+        "TLT, GLD or VXUS in the sidebar to compare. "
+        + ("Each pair uses the dates both assets traded." if full_history else "Based on the shared window.")
     )
 
     st.subheader("Risk and performance metrics")
     table = clustered.drop(columns=["Cluster"]).rename(columns={"Cluster_Label": "K-Means tier"})
     st.dataframe(as_percent(table.sort_values("Sharpe Ratio", ascending=False)),
                  width="stretch", column_config=METRIC_COLUMNS)
-    st.caption(
-        f"CAGR uses each asset's full trading history in the selected period. Volatility, drawdown and the "
-        f"optimization use only the dates when every asset traded: **{window_start:%b %d, %Y} – {window_end:%b %d, %Y}**"
-        + (f" (limited by {latest_ipo}'s first trading day)." if window_limited else ".")
-    )
+    if full_history:
+        st.caption(
+            "Every measure uses each asset's own trading history in the selected dates, so an asset that listed "
+            "later is measured over fewer years (and may have missed a crash such as 2008). Turn off **Each "
+            "asset's full history** in the sidebar to compare all assets over the same dates."
+        )
+    else:
+        st.caption(
+            f"CAGR uses each asset's full trading history in the selected period. Volatility, drawdown and "
+            f"Sharpe use only the dates when every asset traded: **{window_start:%b %d, %Y} – "
+            f"{window_end:%b %d, %Y}**"
+            + (f" (limited by {latest_ipo}'s first trading day). Turn on **Each asset's full history** in the "
+               "sidebar to look further back." if window_limited else ".")
+        )
 
 # ---------------------------------------------------------------------------
 # Tab: Price history
@@ -760,13 +802,16 @@ with tab_rr:
 with tab_hist:
     defaults = [t for t in ("NVDA", "SPY") if t in tickers] or list(tickers[:2])
     highlight = st.multiselect("Highlight up to 3 assets", options=list(tickers), default=defaults, max_selections=3)
-    st.caption(
-        f"Both charts cover the shared window **{window_start:%b %d, %Y} – {window_end:%b %d, %Y}**, the same "
-        "data behind volatility and drawdown."
-        + (f" Remove {latest_ipo} (or other late listings) to look further back." if window_limited else "")
-    )
+    if full_history:
+        st.caption("Each line starts at $1 on the asset's first trading day in the selected dates.")
+    else:
+        st.caption(
+            f"Both charts cover the shared window **{window_start:%b %d, %Y} – {window_end:%b %d, %Y}**, the same "
+            "data behind volatility and drawdown."
+            + (f" Turn on **Each asset's full history** in the sidebar to look further back." if window_limited else "")
+        )
 
-    growth = (1 + returns).cumprod()
+    growth = (1 + asset_returns).cumprod()
     st.subheader("Growth of $1 invested")
     show(line_chart(growth, highlight, "Value of $1 invested", log=True, fmt="$,.2f", tick_fmt="$,.2~f"))
     st.caption(
@@ -822,6 +867,13 @@ with tab_opt:
     cap_note = "no cap per asset" if max_weight >= 1 else f"at most {max_weight:.0%} per asset"
 
     if mode == "In-sample (hindsight)":
+        if window_limited:
+            st.caption(
+                f"In-sample fits one mix to dates when every asset traded, so it starts at {latest_ipo}'s first "
+                f"trading day ({window_start:%b %Y})."
+                + (" Walk-forward lets late listings join as they go, so it can look further back."
+                   if full_history else "")
+            )
         bt_start, bt_end, frame_ms = backtest_period(returns.index.min(), returns.index.max())
         if len(returns.loc[bt_start:bt_end]) < MIN_BACKTEST_DAYS:
             st.warning("Choose a backtest period of at least 3 months.")
@@ -893,7 +945,7 @@ with tab_opt:
         rebalance = REOPTIMIZE_OPTIONS[freq_label]
 
         try:
-            wf_daily, wf_weights = run_walk_forward(returns, rf, rebalance, LOOKBACK_OPTIONS[lookback_label],
+            wf_daily, wf_weights = run_walk_forward(asset_returns, rf, rebalance, LOOKBACK_OPTIONS[lookback_label],
                                                     objective, max_weight)
         except ValueError:
             st.warning(
@@ -905,18 +957,21 @@ with tab_opt:
             if len(wf_daily.loc[bt_start:bt_end]) < MIN_BACKTEST_DAYS:
                 st.warning("Choose a backtest period of at least 3 months.")
             else:
-                cmp = compare_strategies(returns, rf, bt_start, bt_end, REBALANCE_OPTIONS[rebalance_label],
+                cmp = compare_strategies(asset_returns, rf, bt_start, bt_end, REBALANCE_OPTIONS[rebalance_label],
                                          trade_cost, objective, max_weight, wf_weights)
                 g = cmp["growth"]
                 stats = cmp["strategy_stats"]["Sharpe Ratio"]
-                wf, eq, hs = stats[WF_NAME], stats["Equal-weight"], stats[HINDSIGHT_NAME]
+                wf, eq = stats[WF_NAME], stats["Equal-weight"]
+                hs = stats.get(HINDSIGHT_NAME)
                 st.info(
                     f"💡 **Takeaway:** using only data available at the time, the {rule} rule turned $1 into "
                     f"**${g[WF_NAME].iloc[-1]:,.2f}** with a Sharpe ratio of **{wf:.2f}**, {versus(wf, eq)} a "
                     f"simple equal split ({eq:.2f})"
                     + (f" and {versus(wf, stats['SPY only'])} SPY alone ({stats['SPY only']:.2f})"
                        if "SPY only" in stats else "")
-                    + (f". The same rule with hindsight shows {hs:.2f}: that gap is what knowing the future "
+                    + (". Some assets weren't trading yet at the start of this period, so there's no hindsight "
+                       "fit to compare with; move the start of the period later to see one." if hs is None else
+                       f". The same rule with hindsight shows {hs:.2f}: that gap is what knowing the future "
                        "would have been worth, and why a backtested \"optimal\" portfolio usually overpromises."
                        if hs - wf >= 0.05 else
                        f". With hindsight the same rule shows {hs:.2f}, about the same, so this rule didn't "
@@ -931,8 +986,11 @@ with tab_opt:
                     f"{freq_label.lower().removesuffix('ly')}, the weights are re-solved using only returns from "
                     f"before that day (including any history before the backtest period), and the account trades to "
                     f"them. All portfolios are {ASSUMPTIONS} (change this in the sidebar). The earliest start "
-                    f"allows a year of training data. "
-                    f"The gray line is the {rule} mix fit on this same period with hindsight, for reference."
+                    f"allows a year of training data"
+                    + (", and each late listing joins once it has a year of its own history; until then the "
+                       "equal split also leaves it out. " if full_history else ". ")
+                    + (f"The gray line is the {rule} mix fit on this same period with hindsight, for reference."
+                       if hs is not None else "")
                 )
 
                 st.subheader("Strategy comparison (same dates)")
@@ -1100,7 +1158,9 @@ with tab_method:
     st.markdown(f"""
 ### Pipeline
 1. **Extract:** daily closing prices (adjusted for splits and dividends) from Yahoo Finance via `yfinance`.
-2. **Metrics:** using {config.TRADING_DAYS_PER_YEAR} trading days a year and the risk-free rate from the sidebar:
+2. **Metrics:** using {config.TRADING_DAYS_PER_YEAR} trading days a year and the risk-free rate from the sidebar.
+   With **Each asset's full history** on (the default), every measure uses all of an asset's own trading
+   days in the selected dates; off, volatility, drawdown and Sharpe use only the dates when every asset traded:
    - **CAGR** = (last price / first price)^(1 / years traded) − 1, over each asset's own history
    - **Volatility** = standard deviation of daily returns × √{config.TRADING_DAYS_PER_YEAR}
    - **Sharpe ratio** = (CAGR − risk-free rate) / volatility. The rate is either the fixed rate from the
@@ -1142,13 +1202,14 @@ Questions worth asking about any asset you own or are considering:
   horizon and tax situation.
 - **The risk-free rate is an average.** With **Historical T-bill**, each Sharpe ratio uses the average
   13-week Treasury bill yield over the dates it covers, not the rate on each day.
-- **Shared window:** volatility, drawdown and the optimization use only dates when **every** selected
-  asset traded, so a late IPO (for example, META in 2012) shortens that window for all assets.
+- **Late listings:** with **Each asset's full history** on, an asset that listed later is measured over
+  fewer years and may have skipped a crash, so compare like with like. In-sample optimization always needs
+  every asset at once, so a late IPO (for example, META in 2012) still shortens that window.
 - **Past performance doesn't guarantee future results.** This is an educational tool, not investment
   advice. For decisions about real money, consider talking to a qualified financial professional.
 - If Yahoo Finance is unavailable, the app uses a saved price snapshot.
 
-### Original findings ({config.START_DATE[:4]}–2025)
+### Original findings ({config.START_DATE[:4]}–2025, full history off)
 - **SPY** had the lowest volatility and drawdown but also the lowest Sharpe ratio.
 - **AAPL** had the best risk-adjusted return (Sharpe 0.82), ahead of both index funds.
 - The optimizer put **57% in NVDA, 25% in TSLA and 14% in GOOGL**, and gave SPY, QQQ, META and AMZN almost nothing.

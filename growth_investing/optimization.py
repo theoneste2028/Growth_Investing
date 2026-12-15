@@ -115,6 +115,11 @@ def walk_forward_backtest(
     backtest starts once there is enough history. If the solver fails, the
     previous weights are kept (equal weights if it is the first period).
 
+    Assets that listed late have NaN returns before their first trade. Each one
+    joins the optimization once it has `min_train_days` of returns in the training
+    window, and gets zero weight until then, so one late listing doesn't hold back
+    the whole backtest. The fit uses the dates when every eligible asset traded.
+
     Returns the daily out-of-sample portfolio returns and a DataFrame of the
     weights chosen at each rebalance date (rows) for each ticker (columns).
     """
@@ -122,24 +127,30 @@ def walk_forward_backtest(
     period_starts = index[~index.to_period(rebalance).duplicated()]
 
     dates, chosen, daily_parts = [], [], []
-    previous = pd.Series(1.0 / returns.shape[1], index=returns.columns)
+    previous = None
     for i, start in enumerate(period_starts):
         train = returns.loc[index < start]
         if lookback_years is not None:
             train = train.loc[train.index >= start - pd.DateOffset(years=lookback_years)]
-        if len(train) < min_train_days:
+        eligible = train.columns[train.count() >= min_train_days]
+        if len(eligible) == 0:
             continue
+        train = train[eligible].dropna()
 
         try:
-            solved = optimize_portfolio(train, risk_free_rate, trading_days, objective, max_weight)
-            weights = solved.set_index("Ticker")["Optimal_Weight"]
+            cap = max(max_weight, 1.0 / len(eligible))  # a cap can't stop a fully invested portfolio
+            solved = optimize_portfolio(train, risk_free_rate, trading_days, objective, cap)
+            weights = solved.set_index("Ticker")["Optimal_Weight"].reindex(returns.columns, fill_value=0.0)
         except RuntimeError:
+            if previous is None:
+                previous = pd.Series(1.0 / len(eligible), index=eligible).reindex(returns.columns, fill_value=0.0)
             weights = previous
 
         hold = returns.loc[index >= start]
         if i + 1 < len(period_starts):
             hold = hold.loc[hold.index < period_starts[i + 1]]
-        daily_parts.append(hold @ weights.reindex(returns.columns))
+        held = weights[weights > 0].index
+        daily_parts.append(hold[held] @ weights[held])
         dates.append(start)
         chosen.append(weights)
         previous = weights

@@ -101,6 +101,35 @@ class WalkForwardTests(unittest.TestCase):
         pd.testing.assert_series_equal(weights.iloc[1], weights.iloc[0], check_names=False)
 
 
+class LateListingTests(unittest.TestCase):
+    def setUp(self):
+        self.returns = synthetic_returns()
+        self.listed = self.returns.index[DAYS * 2]  # D starts trading two years in
+        self.returns.loc[self.returns.index < self.listed, "D"] = np.nan
+
+    def test_late_asset_joins_after_a_year_of_history(self):
+        daily, weights = walk_forward_backtest(self.returns, RF, DAYS, rebalance="Q")
+        self.assertEqual(weights.index[0], self.returns.index[~self.returns.index.to_period("Q").duplicated()][4])
+        before = weights.loc[weights.index < self.listed + pd.DateOffset(years=1)]
+        self.assertTrue((before["D"] == 0).all())
+        self.assertFalse(daily.isna().any())
+        np.testing.assert_allclose(weights.sum(axis=1), 1.0, atol=1e-3)
+
+    def test_eligible_assets_are_fit_on_their_shared_dates(self):
+        _, weights = walk_forward_backtest(self.returns, RF, DAYS)
+        date = weights.index[-1]  # D has two years of history by now
+        train = self.returns.loc[self.returns.index < date].dropna()
+        expected = max_sharpe_portfolio(train, RF, DAYS).set_index("Ticker")["Optimal_Weight"]
+        pd.testing.assert_series_equal(weights.loc[date], expected, check_names=False)
+
+    def test_cap_relaxes_when_few_assets_are_eligible(self):
+        returns = self.returns.copy()
+        returns.loc[returns.index < self.listed, ["B", "C"]] = np.nan  # only A and D... A alone at first
+        _, weights = walk_forward_backtest(returns, RF, DAYS, max_weight=0.3)
+        self.assertAlmostEqual(weights.iloc[0]["A"], 1.0, places=3)  # sole eligible asset holds everything
+        self.assertLessEqual(weights.iloc[-1].max(), 0.3 + 1e-4)
+
+
 class OptimizerTests(unittest.TestCase):
     def setUp(self):
         self.returns = synthetic_returns()
