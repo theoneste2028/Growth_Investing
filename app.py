@@ -382,6 +382,32 @@ st.markdown(
 )
 st.caption("DE200 class project by Theoneste Ndahimana · For education only, not investment advice.")
 
+with st.expander("📖 New here? How to use this app as a long-term investor"):
+    st.markdown("""
+A stock's growth rate alone can mislead. This app puts **return next to risk**, so you can judge
+whether a holding's growth is worth the ride. Each tab answers one question:
+
+| Tab | Question it answers |
+|---|---|
+| **Risk vs. return** | Which assets paid the most *for the risk they carried*, and which ones behave alike? |
+| **Price history** | How deep did each asset fall, and how long did it take to recover? Could you have held on? |
+| **Optimal portfolio** | How much better is the "perfect" mix than a simple one, and how much of that edge is just hindsight? |
+| **Methodology** | How every number is calculated, and what this tool *can't* tell you. |
+
+**Four ideas to keep in mind**
+1. **Risk next to return.** The fastest grower is rarely the best *risk-adjusted* pick. Compare growth
+   (CAGR) with the Sharpe ratio, which measures return earned per unit of risk.
+2. **Losses are concrete.** A 50–70% drop is easy to read in a table and hard to live through.
+   The drawdown chart shows what holding each asset actually felt like.
+3. **Owning more isn't always diversifying.** Assets in the same K-Means tier moved alike, so holding
+   several of them spreads risk less than it seems.
+4. **Hindsight is powerful and misleading.** A portfolio picked *after the fact* always looks great.
+   The walk-forward test shows what you could have known at the time.
+
+**Try it:** add tickers you own or are considering in the sidebar (for example VTI or BRK-B), change the
+dates to include a crash such as 2008 or 2022, and see how the picture changes.
+""")
+
 if len(tickers) < config.N_CLUSTERS:
     st.warning(f"Select at least {config.N_CLUSTERS} assets to run the clustering and optimization.")
     st.stop()
