@@ -841,13 +841,30 @@ with tab_method:
 4. **Mean-variance optimization:** SciPy's SLSQP finds the long-only, fully invested weights
    that maximize the Sharpe ratio, using annualized mean returns and the covariance matrix.
 
-### Caveats
-- Volatility, drawdown and the optimization use only dates when **every** selected asset traded,
-  so a late IPO (for example, META in 2012) shortens that window for all assets.
-- The default optimal weights and backtest are **in-sample**: they are chosen with hindsight.
-  The **Walk-forward** option re-optimizes yearly, quarterly or monthly using only past data,
-  which is a fairer test. Past performance doesn't guarantee future results.
-- The risk-free rate is a fixed assumption, not a historical series.
+### Using this tool as a long-term investor
+Questions worth asking about any asset you own or are considering:
+- **Was the growth worth the risk?** Compare its Sharpe ratio with SPY's. If a broad index fund earned
+  as much per unit of risk, the extra swings of a single stock weren't paid for.
+- **Could I have held on?** Look at its worst drawdown and how long it stayed below its old peak.
+  Selling at the bottom turns a temporary loss into a permanent one.
+- **Am I really diversified?** If most of your holdings share a K-Means tier, they have similar growth
+  and risk profiles, and you may be holding one bet several times.
+- **Does it survive without hindsight?** Prefer conclusions that hold up in the walk-forward test and
+  across different date ranges, including ones with a crash (2008, 2020, 2022).
+
+### What this tool can't tell you
+- **The asset list was picked with hindsight.** The Mag-7 are famous because they won, so results using
+  them overstate what an investor could have expected at the start.
+- **Trading costs and taxes are ignored.** Real results would be lower, especially with frequent rebalancing.
+- **The optimizer concentrates heavily.** Max-Sharpe weights often put most of the money in a few recent
+  winners and can change a lot from one re-optimization to the next.
+- **It looks only at prices.** It ignores valuation, company fundamentals, and your own goals, time
+  horizon and tax situation.
+- **The risk-free rate is fixed,** not a historical series of real interest rates.
+- **Shared window:** volatility, drawdown and the optimization use only dates when **every** selected
+  asset traded, so a late IPO (for example, META in 2012) shortens that window for all assets.
+- **Past performance doesn't guarantee future results.** This is an educational tool, not investment
+  advice. For decisions about real money, consider talking to a qualified financial professional.
 - If Yahoo Finance is unavailable, the app uses a saved price snapshot.
 
 ### Original findings ({config.START_DATE[:4]}–2025)
