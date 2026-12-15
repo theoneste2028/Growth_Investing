@@ -157,7 +157,9 @@ pip install -r requirements.txt
 streamlit run app.py
 ```
 
-In the sidebar you can remove assets or type any Yahoo Finance ticker into the **Assets** box and press Enter to add it, change the date range and set the risk-free rate. A ticker with no prices in the chosen dates (for example, a stock that listed after the end date) is skipped with an explanation. Turn on **Use latest data** to extend the analysis to the most recent trading day. The app has five tabs:
+In the sidebar you can remove assets or type any Yahoo Finance ticker into the **Assets** box and press Enter to add it, change the date range and set the risk-free rate. A ticker with no prices in the chosen dates (for example, a stock that listed after the end date) is skipped with an explanation. Turn on **Use latest data** to extend the analysis to the most recent trading day.
+
+The app is designed to explain itself. A **getting-started guide** under the title describes what each tab answers, every metric has a plain-language tooltip, and each tab shows a 💡 **takeaway** written from the current selection (for example, which asset earned the most per unit of risk, or how long an asset stayed below its old peak). The app has five tabs:
 
 - **Risk vs. return:** headline numbers, a growth-vs-volatility scatter plot colored by K-Means tier, Sharpe ratio rankings and the full metrics table.
 - **Price history:** growth of $1 and drawdown charts, with up to 3 assets highlighted.
@@ -167,7 +169,7 @@ In the sidebar you can remove assets or type any Yahoo Finance ticker into the *
   - **In-sample (hindsight):** one set of weights fit on the chosen period, then tested on that same period (the original study).
   - **Walk-forward (out-of-sample):** the weights are re-solved yearly, quarterly or monthly using only past data (all of it, or the last 3 or 5 years), including history from before the backtest period. They are held until the next re-optimization. A heatmap shows the weights chosen at each date. With the defaults, walk-forward max-Sharpe (Sharpe 1.01, Jan 2014 – Dec 2025) beats SPY (0.55) but trails a simple equal-weight portfolio (1.08); weights fit with hindsight on the same dates reach 1.42.
 - **Tableau dashboard:** the original dashboard, embedded.
-- **Methodology:** formulas, caveats and the original findings.
+- **Methodology:** formulas, questions to ask as a long-term investor, what the tool can't tell you, and the original findings.
 
 The app has a light theme and a **night (dark) theme**. It follows your system setting by default; to switch, open the **⋮** menu in the top-right corner and choose **Light**, **Dark** or **System**. The charts switch along with the rest of the page.
 
