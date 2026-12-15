@@ -81,7 +81,7 @@ MY_NAME = "My portfolio"
 MY_EQUAL_NAME = "Equal split of my holdings"
 DEPOSITS_NAME = "Money put in"
 
-st.set_page_config(page_title="Growth Investing: Mag-7 vs. Index Funds", page_icon="📈", layout="wide")
+st.set_page_config(page_title="Growth Investing: Is the Growth Worth the Risk?", page_icon="📈", layout="wide")
 
 
 # ---------------------------------------------------------------------------
@@ -536,11 +536,13 @@ tickers = tuple(dict.fromkeys(
 # ---------------------------------------------------------------------------
 # Header
 # ---------------------------------------------------------------------------
-st.title("Growth Investing: Mag-7 vs. Index Funds")
+st.title("Growth Investing: Is the Growth Worth the Risk?")
 st.markdown(
-    "Do the outsized returns of the **Magnificent 7** tech stocks justify their risk, "
-    "or do broad index funds like **SPY** and **QQQ** deliver better risk-adjusted performance? "
-    "Change the assets, dates or risk-free rate in the sidebar to rerun the analysis."
+    "Test any stocks, funds or your own portfolio against the index: how much they grew, how hard they fell, "
+    "and whether the extra return paid for the extra risk. It starts with the original question: do the "
+    "outsized returns of the **Magnificent 7** tech stocks justify their risk, or do broad index funds like "
+    "**SPY** and **QQQ** deliver better risk-adjusted performance? Change the assets, dates or assumptions in "
+    "the sidebar to rerun the analysis, or enter your own mix in the **My portfolio** tab."
 )
 st.caption("DE200 class project by Theoneste Ndahimana · For education only, not investment advice.")
 

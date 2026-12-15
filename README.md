@@ -4,7 +4,7 @@
 
 [![Open in Streamlit](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://growth-investing.streamlit.app/)
 
-🚀 **[Live App](https://growth-investing.streamlit.app/)**: rerun the analysis with your own assets, dates and risk-free rate
+🚀 **[Live App: Is the Growth Worth the Risk?](https://growth-investing.streamlit.app/)**: test any stocks, funds or your own portfolio against the index
 
 📊 **[Interactive Tableau Dashboard](https://public.tableau.com/views/DE_200ProjectVisualizations/InteractiveDashboard?:language=en-US&:sid=&:redirect=auth&:display_count=n&:origin=viz_share_link)**
 
@@ -23,7 +23,7 @@ To answer it, we built an end-to-end Python pipeline that:
 3. **Models** asset behavior with **K-Means clustering** and builds a maximum-Sharpe portfolio with **Mean-Variance Optimization**.
 4. **Loads** tidy, long-format datasets into **Tableau** for interactive visual analysis.
 
-The same analysis runs in a **[live Streamlit web app](https://growth-investing.streamlit.app/)**. Visitors can choose any assets, date range and risk-free rate and see the metrics, clusters and optimal portfolio recalculated.
+The same analysis runs in a **[live Streamlit web app](https://growth-investing.streamlit.app/)**, *Growth Investing: Is the Growth Worth the Risk?*. It starts with the Mag-7 vs. index funds question, and visitors can choose any assets, date range and assumptions to see the metrics, clusters and optimal portfolio recalculated, or enter their own portfolio with monthly deposits and compare it with SPY.
 
 ## Assets Analyzed
 
