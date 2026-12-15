@@ -414,8 +414,8 @@ whether a holding's growth is worth the ride. Each tab answers one question:
    (CAGR) with the Sharpe ratio, which measures return earned per unit of risk.
 2. **Losses are concrete.** A 50–70% drop is easy to read in a table and hard to live through.
    The drawdown chart shows what holding each asset actually felt like.
-3. **Owning more isn't always diversifying.** Assets in the same K-Means tier moved alike, so holding
-   several of them spreads risk less than it seems.
+3. **Owning more isn't always diversifying.** Assets in the same K-Means tier had similar growth and risk
+   profiles, so holding several of them adds less variety than it seems.
 4. **Hindsight is powerful and misleading.** A portfolio picked *after the fact* always looks great.
    The walk-forward test shows what you could have known at the time.
 
@@ -529,6 +529,16 @@ tab_rr, tab_hist, tab_opt, tab_tab, tab_method = st.tabs(
 # Tab: Risk vs. return
 # ---------------------------------------------------------------------------
 with tab_rr:
+    sharpe_of = clustered["Sharpe Ratio"]
+    if best_cagr == best_sharpe:
+        lead = (f"**{best_cagr}** both grew fastest ({pct(clustered.loc[best_cagr, 'CAGR'])} a year) and earned "
+                f"the most per unit of risk (Sharpe {sharpe_of[best_sharpe]:.2f}).")
+    else:
+        lead = (f"**{best_cagr}** grew fastest ({pct(clustered.loc[best_cagr, 'CAGR'])} a year), but "
+                f"**{best_sharpe}** earned the most per unit of risk (Sharpe {sharpe_of[best_sharpe]:.2f} vs. "
+                f"{sharpe_of[best_cagr]:.2f}). The biggest grower isn't always the best deal once risk is counted.")
+    st.info(f"💡 **Takeaway:** {lead}")
+
     left, right = st.columns([3, 2], gap="large")
 
     with left:
@@ -551,7 +561,15 @@ with tab_rr:
         fig.update_xaxes(tickformat=".0%")
         fig.update_yaxes(tickformat=".0%")
         show(fig)
-        st.caption("Tier names are arbitrary K-Means cluster IDs, not a ranking. Clusters use CAGR and volatility.")
+        tiers = clustered.groupby("Cluster_Label").apply(lambda d: list(d.index), include_groups=False)
+        alike = [f"{', '.join(m)} ({t})" for t, m in tiers.items() if len(m) > 1]
+        st.caption(
+            "**How to read it:** up and to the left is best, more growth for less swing. Each color is a "
+            "K-Means tier: assets with similar growth and volatility. "
+            + (f"Same-tier groups here: {'; '.join(alike)}. Owning several from one tier adds less variety "
+               "than it seems. " if alike else "")
+            + "Tier names are cluster IDs, not a ranking."
+        )
 
     with right:
         st.subheader("Sharpe ratio (return per unit of risk)")
@@ -566,6 +584,11 @@ with tab_rr:
         fig.update_layout(bargap=0.35, showlegend=False)
         fig.update_xaxes(range=[min(0, ranked.min() * 1.2), ranked.max() * 1.2])
         show(fig)
+        st.caption(
+            "**How to read it:** longer bars earned more return above the risk-free rate for each unit of "
+            "volatility. A fast grower can rank low here if its price swung wildly. Raise the risk-free rate "
+            "in the sidebar to see how the ranking holds up."
+        )
 
     st.subheader("Risk and performance metrics")
     table = clustered.drop(columns=["Cluster"]).rename(columns={"Cluster_Label": "K-Means tier"})
