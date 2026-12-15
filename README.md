@@ -161,7 +161,7 @@ In the sidebar you can remove assets or type any Yahoo Finance ticker into the *
 
 The app is designed to explain itself. A **getting-started guide** under the title describes what each tab answers, every metric has a plain-language tooltip, and each tab shows a 💡 **takeaway** written from the current selection (for example, which asset earned the most per unit of risk, or how long an asset stayed below its old peak). The app has six tabs:
 
-- **Risk vs. return:** headline numbers, a growth-vs-volatility scatter plot colored by K-Means tier, Sharpe ratio rankings and the full metrics table.
+- **Risk vs. return:** headline numbers, a growth-vs-volatility scatter plot colored by K-Means tier, Sharpe ratio rankings, a **correlation heatmap** of daily returns (which assets actually rise and fall together; with the defaults SPY and QQQ score 0.93 and the average pair 0.57) and the full metrics table.
 - **Price history:** growth of $1 and drawdown charts, with up to 3 assets highlighted.
 - **Optimal portfolio:** max-Sharpe weights and a backtest against an equal-weight portfolio and SPY. Holdings drift with prices between rebalances, each trade pays the trading cost, and a **Yearly turnover** column shows how much each strategy trades.
   - **Optimize for:** **Highest Sharpe ratio** (the original study) or **Lowest volatility**, which ignores past returns and tends to give steadier weights.

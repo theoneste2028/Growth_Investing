@@ -511,7 +511,8 @@ whether a holding's growth is worth the ride. Each tab answers one question:
 2. **Losses are concrete.** A 50–70% drop is easy to read in a table and hard to live through.
    The drawdown chart shows what holding each asset actually felt like.
 3. **Owning more isn't always diversifying.** Assets in the same K-Means tier had similar growth and risk
-   profiles, so holding several of them adds less variety than it seems.
+   profiles, and assets with a high correlation rose and fell on the same days, so holding several of them
+   protects you less than it seems.
 4. **Hindsight is powerful and misleading.** A portfolio picked *after the fact* always looks great.
    The walk-forward test shows what you could have known at the time.
 
@@ -664,6 +665,7 @@ with tab_rr:
             "K-Means tier: assets with similar growth and volatility. "
             + (f"Same-tier groups here: {'; '.join(alike)}. Owning several from one tier adds less variety "
                "than it seems. " if alike else "")
+            + "The correlation heatmap below shows which assets actually move together. "
             + "Tier names are cluster IDs, not a ranking."
         )
 
@@ -685,6 +687,37 @@ with tab_rr:
             "volatility. A fast grower can rank low here if its price swung wildly. Raise the risk-free rate "
             "in the sidebar to see how the ranking holds up."
         )
+
+    st.subheader("Do they move together? Correlation of daily returns")
+    corr = returns.corr()
+    pairs = corr.where(np.triu(np.ones(corr.shape, dtype=bool), k=1)).stack()
+    (a1, b1), (a2, b2) = pairs.idxmax(), pairs.idxmin()
+    st.info(
+        f"💡 **Takeaway:** **{a1} and {b1}** moved together the most ({pairs.max():.2f}), so holding both adds "
+        f"little diversification. **{a2} and {b2}** moved together the least ({pairs.min():.2f}). The average "
+        f"pair scores {pairs.mean():.2f}"
+        + (": these assets mostly rise and fall together, so a market drop hits nearly all of them at once."
+           if pairs.mean() >= 0.5 else ".")
+    )
+    fig = go.Figure(go.Heatmap(
+        z=corr.to_numpy(), x=list(corr.columns), y=list(corr.index), zmin=-1, zmax=1, xgap=2, ygap=2,
+        # Opaque cells so Plotly picks a readable label color on either theme
+        colorscale=[[0, "#c4561b"], [0.5, "#f2f2f2"], [1, "#2a6fc9"]],
+        text=[[f"{v:.2f}" for v in row] for row in corr.to_numpy()], texttemplate="%{text}",
+        textfont=dict(size=12),
+        hovertemplate="%{y} & %{x}: %{z:.2f}<extra></extra>",
+        colorbar=dict(title=dict(text="Correlation", side="top"), thickness=12, tickvals=[-1, -0.5, 0, 0.5, 1]),
+    ))
+    style(fig, height=max(320, 60 + 42 * len(corr)))
+    fig.update_yaxes(autorange="reversed", showgrid=False)
+    fig.update_xaxes(side="top", showgrid=False)
+    show(fig)
+    st.caption(
+        "**How to read it:** 1 means two assets always moved in the same direction on the same days, 0 means "
+        "no relationship, and negative means they tended to move in opposite directions. Real diversification "
+        "comes from holdings with low correlation, such as bonds or other countries' stocks: add tickers like "
+        "TLT, GLD or VXUS in the sidebar to compare. Based on daily returns over the shared window."
+    )
 
     st.subheader("Risk and performance metrics")
     table = clustered.drop(columns=["Cluster"]).rename(columns={"Cluster_Label": "K-Means tier"})
@@ -1064,8 +1097,9 @@ Questions worth asking about any asset you own or are considering:
   as much per unit of risk, the extra swings of a single stock weren't paid for.
 - **Could I have held on?** Look at its worst drawdown and how long it stayed below its old peak.
   Selling at the bottom turns a temporary loss into a permanent one.
-- **Am I really diversified?** If most of your holdings share a K-Means tier, they have similar growth
-  and risk profiles, and you may be holding one bet several times.
+- **Am I really diversified?** Check the correlation heatmap: if most of your holdings correlate above
+  about 0.7, they tend to fall together in a sell-off, and you may be holding one bet several times.
+  Sharing a K-Means tier is a second hint: similar growth and risk profiles.
 - **Does it survive without hindsight?** Prefer conclusions that hold up in the walk-forward test and
   across different date ranges, including ones with a crash (2008, 2020, 2022).
 
