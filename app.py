@@ -62,6 +62,12 @@ MIN_BACKTEST_DAYS = 60  # about 3 months of trading days
 ANIMATION_FRAMES = 120
 ANIMATION_SPEEDS = {"Slow": 120, "Normal": 60, "Fast": 25}  # milliseconds per frame
 
+# "My portfolio" tab: an example mix to replace, and its comparison strategies
+EXAMPLE_PORTFOLIO = {"SPY": 50, "QQQ": 20, "AAPL": 10, "MSFT": 10, "NVDA": 10}
+MY_NAME = "My portfolio"
+MY_EQUAL_NAME = "Equal split of my holdings"
+DEPOSITS_NAME = "Money put in"
+
 st.set_page_config(page_title="Growth Investing: Mag-7 vs. Index Funds", page_icon="📈", layout="wide")
 
 
@@ -124,6 +130,29 @@ def run_walk_forward(
     returns: pd.DataFrame, rf: float, rebalance: str, lookback_years: int | None
 ) -> tuple[pd.Series, pd.DataFrame]:
     return walk_forward_backtest(returns, rf, config.TRADING_DAYS_PER_YEAR, rebalance, lookback_years)
+
+
+@st.cache_data(show_spinner="Simulating your portfolio...")
+def simulate_mine(
+    returns: pd.DataFrame, weights: pd.Series, rf: float, rebalance: str | None, cost: float,
+    initial: float, monthly: float,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Your mix vs. SPY alone and an equal split of your holdings, with the same deposits, schedule and costs."""
+    days = config.TRADING_DAYS_PER_YEAR
+    held = list(weights[weights > 0].index)
+    targets = {MY_NAME: weights}
+    if len(held) > 1:
+        targets[MY_EQUAL_NAME] = pd.Series(1 / len(held), index=held)
+    if "SPY" in returns.columns and held != ["SPY"]:
+        targets["SPY only"] = pd.Series({"SPY": 1.0})
+
+    sims = {name: simulate(returns, t, rebalance, cost, initial, monthly, days) for name, t in targets.items()}
+    stats = pd.DataFrame({name: series_stats(sim.returns, rf, days) for name, sim in sims.items()}).T
+    stats["Yearly turnover"] = pd.Series({name: sim.turnover for name, sim in sims.items()})
+    stats.insert(0, "Final value", pd.Series({name: sim.value.iloc[-1] for name, sim in sims.items()}))
+    values = pd.DataFrame({name: sim.value for name, sim in sims.items()})
+    values[DEPOSITS_NAME] = sims[MY_NAME].contributed
+    return values, stats
 
 
 @st.cache_data(show_spinner="Running the backtest...")
@@ -459,6 +488,7 @@ whether a holding's growth is worth the ride. Each tab answers one question:
 | **Risk vs. return** | Which assets paid the most *for the risk they carried*, and which ones have similar risk profiles? |
 | **Price history** | How deep did each asset fall, and how long did it take to recover? Could you have held on? |
 | **Optimal portfolio** | How much better is the "perfect" mix than a simple one, and how much of that edge is just hindsight? |
+| **My portfolio** | How would *your own* mix, with regular deposits, have done against simply buying SPY? |
 | **Methodology** | How every number is calculated, and what this tool *can't* tell you. |
 
 **Four ideas to keep in mind**
@@ -573,8 +603,8 @@ k3.metric("Lowest volatility", low_vol, f"{pct(clustered.loc[low_vol, 'Volatilit
 k4.metric("Smallest max drawdown", low_dd, pct(clustered.loc[low_dd, "Max Drawdown"]),
           delta_color="off", delta_arrow="off", help=HELP["Max Drawdown"])
 
-tab_rr, tab_hist, tab_opt, tab_tab, tab_method = st.tabs(
-    ["Risk vs. return", "Price history", "Optimal portfolio", "Tableau dashboard", "Methodology"]
+tab_rr, tab_hist, tab_opt, tab_mine, tab_tab, tab_method = st.tabs(
+    ["Risk vs. return", "Price history", "Optimal portfolio", "My portfolio", "Tableau dashboard", "Methodology"]
 )
 
 # ---------------------------------------------------------------------------
@@ -842,6 +872,112 @@ with tab_opt:
                 st.caption(
                     "⚠️ The weights use only past data, but the list of assets was still picked in hindsight "
                     "(today's winners), and taxes are ignored, so real results would be lower."
+                )
+
+# ---------------------------------------------------------------------------
+# Tab: My portfolio
+# ---------------------------------------------------------------------------
+with tab_mine:
+    st.markdown(
+        "How would **your own mix** have done, with regular deposits, against simply buying **SPY** or splitting "
+        "the money equally across the same holdings? Enter a weight for each asset you hold. To add a holding, "
+        "type its ticker into **Assets** in the sidebar. Nothing you enter is saved."
+    )
+    left, right = st.columns([2, 3], gap="large")
+    with left:
+        example = {t: float(w) for t, w in EXAMPLE_PORTFOLIO.items() if t in tickers}
+        edited = st.data_editor(
+            pd.DataFrame({"Weight (%)": [example.get(t, 0.0) for t in tickers]}, index=pd.Index(tickers, name="Ticker")),
+            column_config={"Weight (%)": st.column_config.NumberColumn(
+                min_value=0.0, max_value=100.0, step=1.0, format="%.1f%%",
+                help="Share of your portfolio in this asset. Leave 0 for assets you don't hold.")},
+            width="stretch", key="my_weights_" + "-".join(tickers),
+        )
+        st.caption("Pre-filled with an example mix: replace it with your own weights.")
+    with right:
+        c1, c2 = st.columns(2)
+        initial = c1.number_input("Starting amount ($)", min_value=100, value=10_000, step=1_000,
+                                  help="What you invest on the first day.")
+        monthly = c2.number_input("Monthly deposit ($)", min_value=0, value=500, step=100,
+                                  help="Added on the first trading day of each month and invested at your weights.")
+        st.caption(f"Portfolios are {ASSUMPTIONS} (change this in the sidebar).")
+
+    raw = edited["Weight (%)"].fillna(0.0).clip(lower=0.0)
+    held = list(raw[raw > 0].index)
+    if not held:
+        st.info("Enter a weight above 0 for at least one asset to see your results.")
+    else:
+        weights = raw[held] / raw[held].sum()
+        if abs(raw.sum() - 100) > 0.05:
+            st.caption(f"Your weights add up to {raw.sum():.1f}%, so they're scaled to 100%.")
+
+        # Use only the assets you hold (plus SPY), so a late listing you don't own doesn't shorten the history.
+        mine = prices[held + (["SPY"] if "SPY" in prices.columns and "SPY" not in held else [])]
+        if "SPY" not in mine.columns:
+            try:
+                spy, _ = get_prices(("SPY",), start.isoformat(), end.isoformat())
+                mine = mine.join(spy[["SPY"]], how="outer")
+            except Exception:
+                st.caption("SPY prices couldn't be loaded, so the SPY comparison is left out.")
+        mine_returns = daily_returns(mine)
+
+        if len(mine_returns) < MIN_BACKTEST_DAYS:
+            st.warning("Your holdings share fewer than 3 months of price history in these dates.")
+        else:
+            lo, hi = mine_returns.index.min().date(), mine_returns.index.max().date()
+            p_start, p_end = st.slider(
+                "Period", min_value=lo, max_value=hi, value=(lo, hi), format="MMM YYYY", key="mine_period",
+                help="Starts when every asset you hold (and SPY) was trading. Drag either end to test a shorter span.",
+            )
+            window = mine_returns.loc[pd.Timestamp(p_start):pd.Timestamp(p_end)]
+            if len(window) < MIN_BACKTEST_DAYS:
+                st.warning("Choose a period of at least 3 months.")
+            else:
+                values, mine_stats = simulate_mine(window, weights, rf, REBALANCE_OPTIONS[rebalance_label],
+                                                   trade_cost, float(initial), float(monthly))
+                put_in = values[DEPOSITS_NAME].iloc[-1]
+                me = mine_stats.loc[MY_NAME]
+                compare = [n for n in (MY_EQUAL_NAME, "SPY only") if n in mine_stats.index]
+                st.info(
+                    f"💡 **Takeaway:** you would have put in **${put_in:,.0f}** and ended with "
+                    f"**${me['Final value']:,.0f}**, growing {pct(me['CAGR'])} a year with a Sharpe ratio of "
+                    f"{me['Sharpe Ratio']:.2f} and a worst drop of {pct(-me['Max Drawdown'], 0)}. "
+                    + " ".join(
+                        f"{'SPY alone' if n == 'SPY only' else 'An equal split of your holdings'} would have ended "
+                        f"with ${mine_stats.loc[n, 'Final value']:,.0f} (Sharpe {mine_stats.loc[n, 'Sharpe Ratio']:.2f}, "
+                        f"worst drop {pct(-mine_stats.loc[n, 'Max Drawdown'], 0)})."
+                        for n in compare
+                    )
+                )
+
+                k1, k2, k3 = st.columns(3)
+                gain = me["Final value"] - put_in
+                k1.metric("Final value", f"${me['Final value']:,.0f}",
+                          f"{'-' if gain < 0 else '+'}${abs(gain):,.0f} gain",
+                          help="What the account would be worth at the end, and the gain over the money put in.")
+                k2.metric("Growth per year", pct(me["CAGR"]), help=HELP["CAGR"]
+                          + " Measured on the investments themselves, so the timing of your deposits doesn't count.")
+                k3.metric("Worst drop", pct(me["Max Drawdown"]), help=HELP["Max Drawdown"])
+
+                st.subheader(f"Account value, {window.index[0]:%b %Y} – {window.index[-1]:%b %Y}")
+                log_scale = st.toggle("Log scale", help="Space the axis by multiples ($10k, $20k, $50k…) so the "
+                                      "early years are visible and equal steps mean equal percentage gains.")
+                show(line_chart(values, [n for n in values.columns if n != DEPOSITS_NAME], "Account value",
+                                log=log_scale, fmt="$,.0f", tick_fmt="$,.0f" if not log_scale else "$,.3~s"))
+                st.caption(
+                    "**How to read it:** the gray line is the money you put in; the gap above it is investment "
+                    "growth. Every portfolio gets the same deposits on the same days, so the lines compare the "
+                    "mixes, not the savings."
+                )
+
+                st.subheader("Comparison")
+                table = as_percent(mine_stats)
+                table["Final value"] = table["Final value"].map("${:,.0f}".format)
+                st.dataframe(table, width="stretch", column_config=METRIC_COLUMNS)
+                st.caption(
+                    "Growth rate, volatility, Sharpe ratio and drawdown are time-weighted: they measure the "
+                    "investments, not the size or timing of your deposits. ⚠️ Past results don't predict future "
+                    "ones, and taxes are not modeled."
                 )
 
 # ---------------------------------------------------------------------------

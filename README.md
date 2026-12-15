@@ -159,7 +159,7 @@ streamlit run app.py
 
 In the sidebar you can remove assets or type any Yahoo Finance ticker into the **Assets** box and press Enter to add it, change the date range and set the risk-free rate. Under **Backtest assumptions** you choose how often backtested portfolios rebalance (yearly by default, or quarterly, monthly, daily or never) and the trading cost charged on every dollar traded (0.10% by default). A ticker with no prices in the chosen dates (for example, a stock that listed after the end date) is skipped with an explanation. Turn on **Use latest data** to extend the analysis to the most recent trading day.
 
-The app is designed to explain itself. A **getting-started guide** under the title describes what each tab answers, every metric has a plain-language tooltip, and each tab shows a 💡 **takeaway** written from the current selection (for example, which asset earned the most per unit of risk, or how long an asset stayed below its old peak). The app has five tabs:
+The app is designed to explain itself. A **getting-started guide** under the title describes what each tab answers, every metric has a plain-language tooltip, and each tab shows a 💡 **takeaway** written from the current selection (for example, which asset earned the most per unit of risk, or how long an asset stayed below its old peak). The app has six tabs:
 
 - **Risk vs. return:** headline numbers, a growth-vs-volatility scatter plot colored by K-Means tier, Sharpe ratio rankings and the full metrics table.
 - **Price history:** growth of $1 and drawdown charts, with up to 3 assets highlighted.
@@ -168,6 +168,7 @@ The app is designed to explain itself. A **getting-started guide** under the tit
   - **Animated replay:** press **▶ Play** to watch the backtest unfold day by day, with each line labeled by its current value. You can also Pause, Replay, drag the date scrubber under the chart, and pick the animation speed.
   - **In-sample (hindsight):** one set of weights fit on the chosen period, then tested on that same period (the original study).
   - **Walk-forward (out-of-sample):** the weights are re-solved yearly, quarterly or monthly using only past data (all of it, or the last 3 or 5 years), including history from before the backtest period. They are held until the next re-optimization. A heatmap shows the weights chosen at each date. With the defaults (yearly rebalancing, 0.10% trading costs), walk-forward max-Sharpe (Sharpe 1.05, Jan 2014 – Dec 2025) beats SPY (0.55) but trails a simple equal-weight portfolio (1.14); weights fit with hindsight on the same dates reach 1.43. With daily rebalancing and no costs, as in the original study, the figures are 1.01, 0.55, 1.08 and 1.42.
+- **My portfolio:** enter your own weights, a starting amount and a monthly deposit, and see how the mix would have grown against SPY alone and an equal split of the same holdings, with the same deposits, rebalancing and costs. It uses only the history of the assets you hold (plus SPY), so a late listing you don't own doesn't shorten it. Nothing you enter is saved.
 - **Tableau dashboard:** the original dashboard, embedded.
 - **Methodology:** formulas, questions to ask as a long-term investor, what the tool can't tell you, and the original findings.
 
