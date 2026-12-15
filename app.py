@@ -308,11 +308,22 @@ def backtest_period(first: pd.Timestamp, last: pd.Timestamp) -> tuple[pd.Timesta
 
 
 PCT_COLS = ["CAGR", "Volatility", "Max Drawdown"]
+# Plain-language definitions, shown as tooltips on table headers and headline numbers.
+HELP = {
+    "CAGR": "Compound annual growth rate: the steady yearly return that would turn the first price into the "
+            "last one. Higher is better, but it says nothing about how bumpy the ride was.",
+    "Volatility": "How much the price swings, as the yearly standard deviation of daily returns. Higher means "
+                  "bigger ups and downs, and more chance of having to sell at a bad time.",
+    "Sharpe Ratio": "Return earned above the risk-free rate for each unit of volatility. It answers: was the "
+                    "growth worth the risk? Above 1 is strong for a single asset; compare assets with each other.",
+    "Max Drawdown": "The worst fall from a previous peak, for example -50% means half the value was lost at one "
+                    "point. Ask yourself whether you would have held on through it.",
+}
 METRIC_COLUMNS = {
-    "CAGR": st.column_config.NumberColumn(format="%.1f%%"),
-    "Volatility": st.column_config.NumberColumn(format="%.1f%%"),
-    "Sharpe Ratio": st.column_config.NumberColumn(format="%.2f"),
-    "Max Drawdown": st.column_config.NumberColumn(format="%.1f%%"),
+    "CAGR": st.column_config.NumberColumn(format="%.1f%%", help=HELP["CAGR"]),
+    "Volatility": st.column_config.NumberColumn(format="%.1f%%", help=HELP["Volatility"]),
+    "Sharpe Ratio": st.column_config.NumberColumn(format="%.2f", help=HELP["Sharpe Ratio"]),
+    "Max Drawdown": st.column_config.NumberColumn(format="%.1f%%", help=HELP["Max Drawdown"]),
 }
 
 
@@ -356,7 +367,11 @@ with st.sidebar:
     else:
         end = st.date_input("End date (exclusive)", value=date.fromisoformat(config.END_DATE),
                             min_value=date(1990, 1, 2), max_value=date.today() + timedelta(days=1))
-    rf = st.slider("Risk-free rate", 0.0, 8.0, config.RISK_FREE_RATE * 100, 0.25, format="%.2f%%") / 100
+    rf = st.slider(
+        "Risk-free rate", 0.0, 8.0, config.RISK_FREE_RATE * 100, 0.25, format="%.2f%%",
+        help="The return you could earn with almost no risk, such as Treasury bonds. The Sharpe ratio only "
+             "credits an asset for growth above this rate, so raising it makes risky assets look less attractive.",
+    ) / 100
 
     st.caption(
         f"The defaults reproduce the original study: {config.START_DATE[:4]}–2025, "
@@ -405,7 +420,8 @@ whether a holding's growth is worth the ride. Each tab answers one question:
    The walk-forward test shows what you could have known at the time.
 
 **Try it:** add tickers you own or are considering in the sidebar (for example VTI or BRK-B), change the
-dates to include a crash such as 2008 or 2022, and see how the picture changes.
+dates to include a crash such as 2008 or 2022, and see how the picture changes. Hover over the **?** icons
+and table column headers for plain-language definitions.
 """)
 
 if len(tickers) < config.N_CLUSTERS:
@@ -496,10 +512,14 @@ best_sharpe = clustered["Sharpe Ratio"].idxmax()
 best_cagr = clustered["CAGR"].idxmax()
 low_vol = clustered["Volatility"].idxmin()
 low_dd = clustered["Max Drawdown"].idxmax()
-k1.metric("Best risk-adjusted return", best_sharpe, f"Sharpe {clustered.loc[best_sharpe, 'Sharpe Ratio']:.2f}", delta_color="off", delta_arrow="off")
-k2.metric("Highest growth", best_cagr, f"CAGR {pct(clustered.loc[best_cagr, 'CAGR'])}", delta_color="off", delta_arrow="off")
-k3.metric("Lowest volatility", low_vol, f"{pct(clustered.loc[low_vol, 'Volatility'])} a year", delta_color="off", delta_arrow="off")
-k4.metric("Smallest max drawdown", low_dd, pct(clustered.loc[low_dd, "Max Drawdown"]), delta_color="off", delta_arrow="off")
+k1.metric("Best risk-adjusted return", best_sharpe, f"Sharpe {clustered.loc[best_sharpe, 'Sharpe Ratio']:.2f}",
+          delta_color="off", delta_arrow="off", help=HELP["Sharpe Ratio"])
+k2.metric("Highest growth", best_cagr, f"CAGR {pct(clustered.loc[best_cagr, 'CAGR'])}",
+          delta_color="off", delta_arrow="off", help=HELP["CAGR"])
+k3.metric("Lowest volatility", low_vol, f"{pct(clustered.loc[low_vol, 'Volatility'])} a year",
+          delta_color="off", delta_arrow="off", help=HELP["Volatility"])
+k4.metric("Smallest max drawdown", low_dd, pct(clustered.loc[low_dd, "Max Drawdown"]),
+          delta_color="off", delta_arrow="off", help=HELP["Max Drawdown"])
 
 tab_rr, tab_hist, tab_opt, tab_tab, tab_method = st.tabs(
     ["Risk vs. return", "Price history", "Optimal portfolio", "Tableau dashboard", "Methodology"]
