@@ -164,6 +164,8 @@ The app is designed to explain itself. A **getting-started guide** under the tit
 - **Risk vs. return:** headline numbers, a growth-vs-volatility scatter plot colored by K-Means tier, Sharpe ratio rankings and the full metrics table.
 - **Price history:** growth of $1 and drawdown charts, with up to 3 assets highlighted.
 - **Optimal portfolio:** max-Sharpe weights and a backtest against an equal-weight portfolio and SPY. Holdings drift with prices between rebalances, each trade pays the trading cost, and a **Yearly turnover** column shows how much each strategy trades.
+  - **Optimize for:** **Highest Sharpe ratio** (the original study) or **Lowest volatility**, which ignores past returns and tends to give steadier weights.
+  - **Max weight per asset:** caps any single holding (for example at 25%) so the optimizer has to diversify. With a 25% cap, the walk-forward max-Sharpe worst drop falls from 58% to 54% for the same Sharpe ratio (1.05).
   - **Backtest period:** a date slider picks the window to backtest; every strategy starts with $1 on its first day.
   - **Animated replay:** press **▶ Play** to watch the backtest unfold day by day, with each line labeled by its current value. You can also Pause, Replay, drag the date scrubber under the chart, and pick the animation speed.
   - **In-sample (hindsight):** one set of weights fit on the chosen period, then tested on that same period (the original study).
@@ -222,7 +224,7 @@ growth_investing/
 │   ├── extract.py         # Load tickers, download prices, save/load snapshot
 │   ├── metrics.py         # Daily returns, CAGR, volatility, Sharpe, max drawdown
 │   ├── clustering.py      # K-Means risk/reward tiers
-│   ├── optimization.py    # Max-Sharpe portfolio via SLSQP + walk-forward backtest
+│   ├── optimization.py    # Max-Sharpe / min-volatility portfolios (optional cap) + walk-forward backtest
 │   ├── backtest.py        # Account simulation: rebalancing, trading costs, contributions
 │   └── export.py          # Wide → long reshaping and merges for Tableau
 ├── tests/

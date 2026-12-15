@@ -5,7 +5,12 @@ import unittest
 import numpy as np
 import pandas as pd
 
-from growth_investing.optimization import max_sharpe_portfolio, walk_forward_backtest
+from growth_investing.optimization import (
+    max_sharpe_portfolio,
+    min_volatility_portfolio,
+    optimize_portfolio,
+    walk_forward_backtest,
+)
 
 RF, DAYS = 0.04, 252
 
@@ -94,6 +99,41 @@ class WalkForwardTests(unittest.TestCase):
         finally:
             opt.max_sharpe_portfolio = real
         pd.testing.assert_series_equal(weights.iloc[1], weights.iloc[0], check_names=False)
+
+
+class OptimizerTests(unittest.TestCase):
+    def setUp(self):
+        self.returns = synthetic_returns()
+
+    def test_cap_limits_every_weight(self):
+        uncapped = max_sharpe_portfolio(self.returns, RF, DAYS)["Optimal_Weight"]
+        self.assertGreater(uncapped.max(), 0.4)  # the synthetic winner dominates without a cap
+        for objective in ("max_sharpe", "min_volatility"):
+            capped = optimize_portfolio(self.returns, RF, DAYS, objective, max_weight=0.4)["Optimal_Weight"]
+            self.assertLessEqual(capped.max(), 0.4 + 1e-4, objective)
+            self.assertAlmostEqual(capped.sum(), 1.0, places=3)
+
+    def test_infeasible_cap_raises(self):
+        with self.assertRaises(ValueError):
+            max_sharpe_portfolio(self.returns, RF, DAYS, max_weight=0.2)  # 4 assets need at least 25%
+
+    def test_min_volatility_beats_max_sharpe_on_volatility(self):
+        def vol(table):
+            w = table.set_index("Ticker")["Optimal_Weight"]
+            return np.sqrt(w @ self.returns.cov() @ w)
+        self.assertLess(vol(min_volatility_portfolio(self.returns, DAYS)), vol(max_sharpe_portfolio(self.returns, RF, DAYS)))
+
+    def test_walk_forward_respects_objective_and_cap(self):
+        _, weights = walk_forward_backtest(self.returns, RF, DAYS, objective="min_volatility", max_weight=0.5)
+        self.assertLessEqual(weights.max().max(), 0.5 + 1e-4)
+        date = weights.index[1]
+        expected = min_volatility_portfolio(self.returns.loc[self.returns.index < date], DAYS, 0.5)
+        pd.testing.assert_series_equal(weights.loc[date], expected.set_index("Ticker")["Optimal_Weight"],
+                                       check_names=False)
+
+    def test_unknown_objective_raises(self):
+        with self.assertRaises(ValueError):
+            optimize_portfolio(self.returns, RF, DAYS, objective="max_return")
 
 
 if __name__ == "__main__":

@@ -1,22 +1,47 @@
-"""Mean-variance optimization: find the long-only, max-Sharpe portfolio."""
+"""Mean-variance optimization: max-Sharpe or min-volatility portfolios, optionally with a cap per asset."""
 
 import numpy as np
 import pandas as pd
 from scipy.optimize import minimize
+
+OBJECTIVES = ("max_sharpe", "min_volatility")
+
+
+def _solve(objective, tickers: list[str], max_weight: float) -> pd.DataFrame:
+    """Minimize `objective(weights)` over long-only, fully invested weights, each at most `max_weight`."""
+    n = len(tickers)
+    if max_weight * n < 1 - 1e-9:
+        raise ValueError(
+            f"A cap of {max_weight:.0%} per asset can't hold a fully invested portfolio of {n} assets: "
+            f"it needs at least {1 / n:.0%}."
+        )
+    result = minimize(
+        objective,
+        x0=np.full(n, 1.0 / n),
+        method="SLSQP",
+        bounds=[(0.0, max_weight)] * n,
+        constraints={"type": "eq", "fun": lambda w: np.sum(w) - 1},
+    )
+    if not result.success:
+        raise RuntimeError(f"Optimization failed: {result.message}")
+    return pd.DataFrame({
+        "Ticker": tickers,
+        "Optimal_Weight": np.round(result.x, 4),
+    })
 
 
 def max_sharpe_portfolio(
     returns: pd.DataFrame,
     risk_free_rate: float,
     trading_days: int,
+    max_weight: float = 1.0,
 ) -> pd.DataFrame:
     """Solve for the weights that maximize the Sharpe ratio.
 
-    Constraints: weights sum to 1 (fully invested), each weight in [0, 1]
-    (no short selling). Starts from an equal-weight guess and uses SLSQP.
-    Returns a DataFrame with columns `Ticker` and `Optimal_Weight`.
+    Constraints: weights sum to 1 (fully invested), each weight in [0, max_weight]
+    (no short selling; 1 means no cap). Starts from an equal-weight guess and uses
+    SLSQP. Returns a DataFrame with columns `Ticker` and `Optimal_Weight`.
     """
-    tickers = list(returns.columns)
     expected_returns = returns.mean().to_numpy() * trading_days
     cov_matrix = returns.cov().to_numpy() * trading_days
 
@@ -25,21 +50,41 @@ def max_sharpe_portfolio(
         portfolio_vol = np.sqrt(weights @ cov_matrix @ weights)
         return -(portfolio_return - risk_free_rate) / portfolio_vol
 
-    n = len(tickers)
-    result = minimize(
-        negative_sharpe,
-        x0=np.full(n, 1.0 / n),
-        method="SLSQP",
-        bounds=[(0.0, 1.0)] * n,
-        constraints={"type": "eq", "fun": lambda w: np.sum(w) - 1},
-    )
-    if not result.success:
-        raise RuntimeError(f"Optimization failed: {result.message}")
+    return _solve(negative_sharpe, list(returns.columns), max_weight)
 
-    return pd.DataFrame({
-        "Ticker": tickers,
-        "Optimal_Weight": np.round(result.x, 4),
-    })
+
+def min_volatility_portfolio(
+    returns: pd.DataFrame,
+    trading_days: int,
+    max_weight: float = 1.0,
+) -> pd.DataFrame:
+    """Solve for the long-only, fully invested weights with the lowest volatility.
+
+    It ignores expected returns, which are the noisiest input to the optimizer, so
+    its weights tend to be steadier over time than max-Sharpe weights.
+    """
+    cov_matrix = returns.cov().to_numpy() * trading_days
+    scale = np.mean(np.diag(cov_matrix))  # keeps the objective near 1 so SLSQP's tolerances behave
+
+    def variance(weights: np.ndarray) -> float:
+        return weights @ cov_matrix @ weights / scale
+
+    return _solve(variance, list(returns.columns), max_weight)
+
+
+def optimize_portfolio(
+    returns: pd.DataFrame,
+    risk_free_rate: float,
+    trading_days: int,
+    objective: str = "max_sharpe",
+    max_weight: float = 1.0,
+) -> pd.DataFrame:
+    """Dispatch to the max-Sharpe or min-volatility solver."""
+    if objective == "max_sharpe":
+        return max_sharpe_portfolio(returns, risk_free_rate, trading_days, max_weight)
+    if objective == "min_volatility":
+        return min_volatility_portfolio(returns, trading_days, max_weight)
+    raise ValueError(f"Unknown objective {objective!r}; expected one of {OBJECTIVES}.")
 
 
 def walk_forward_backtest(
@@ -49,8 +94,12 @@ def walk_forward_backtest(
     rebalance: str = "Y",
     lookback_years: int | None = None,
     min_train_days: int = 252,
+    objective: str = "max_sharpe",
+    max_weight: float = 1.0,
 ) -> tuple[pd.Series, pd.DataFrame]:
-    """Out-of-sample backtest that re-optimizes the max-Sharpe weights on a schedule.
+    """Out-of-sample backtest that re-optimizes the portfolio weights on a schedule.
+
+    `objective` is "max_sharpe" or "min_volatility", and `max_weight` caps each asset.
 
     At the first trading day of each period (`rebalance` is a pandas period
     code: "Y" yearly, "Q" quarterly, "M" monthly), the weights are solved using
@@ -77,7 +126,7 @@ def walk_forward_backtest(
             continue
 
         try:
-            solved = max_sharpe_portfolio(train, risk_free_rate, trading_days)
+            solved = optimize_portfolio(train, risk_free_rate, trading_days, objective, max_weight)
             weights = solved.set_index("Ticker")["Optimal_Weight"]
         except RuntimeError:
             weights = previous

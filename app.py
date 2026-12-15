@@ -26,7 +26,7 @@ from growth_investing.metrics import (
     daily_returns,
     series_stats,
 )
-from growth_investing.optimization import max_sharpe_portfolio, walk_forward_backtest
+from growth_investing.optimization import optimize_portfolio, walk_forward_backtest
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -56,8 +56,19 @@ MAX_TICKERS = 20
 # Walk-forward backtest settings: label -> pandas period code / lookback in years
 REOPTIMIZE_OPTIONS = {"Yearly": "Y", "Quarterly": "Q", "Monthly": "M"}
 LOOKBACK_OPTIONS = {"All past data (expanding)": None, "Last 5 years": 5, "Last 3 years": 3}
-WF_NAME = "Walk-forward max-Sharpe"
-HINDSIGHT_NAME = "Max-Sharpe (hindsight)"
+OBJECTIVE_OPTIONS = {"Highest Sharpe ratio": "max_sharpe", "Lowest volatility": "min_volatility"}
+OBJECTIVE_NAMES = {"max_sharpe": "max-Sharpe", "min_volatility": "min-volatility"}
+
+
+def wf_name(objective: str) -> str:
+    return f"Walk-forward {OBJECTIVE_NAMES[objective]}"
+
+
+def hindsight_name(objective: str) -> str:
+    name = OBJECTIVE_NAMES[objective]
+    return f"{name[0].upper()}{name[1:]} (hindsight)"
+
+
 MIN_BACKTEST_DAYS = 60  # about 3 months of trading days
 ANIMATION_FRAMES = 120
 ANIMATION_SPEEDS = {"Slow": 120, "Normal": 60, "Fast": 25}  # milliseconds per frame
@@ -127,9 +138,10 @@ def run_analysis(prices: pd.DataFrame, tickers: tuple[str, ...], rf: float) -> d
 
 @st.cache_data(show_spinner="Running the walk-forward backtest...")
 def run_walk_forward(
-    returns: pd.DataFrame, rf: float, rebalance: str, lookback_years: int | None
+    returns: pd.DataFrame, rf: float, rebalance: str, lookback_years: int | None, objective: str, max_weight: float
 ) -> tuple[pd.Series, pd.DataFrame]:
-    return walk_forward_backtest(returns, rf, config.TRADING_DAYS_PER_YEAR, rebalance, lookback_years)
+    return walk_forward_backtest(returns, rf, config.TRADING_DAYS_PER_YEAR, rebalance, lookback_years,
+                                 objective=objective, max_weight=max_weight)
 
 
 @st.cache_data(show_spinner="Simulating your portfolio...")
@@ -158,22 +170,22 @@ def simulate_mine(
 @st.cache_data(show_spinner="Running the backtest...")
 def compare_strategies(
     returns: pd.DataFrame, rf: float, start: pd.Timestamp, end: pd.Timestamp,
-    rebalance: str | None, cost: float, wf_weights: pd.DataFrame | None = None,
+    rebalance: str | None, cost: float, objective: str, max_weight: float, wf_weights: pd.DataFrame | None = None,
 ) -> dict:
     """Backtest each strategy over [start, end], rebalanced on the same schedule and charged the same costs.
 
-    The hindsight max-Sharpe weights are fit on that same window. The walk-forward
+    The hindsight optimized weights are fit on that same window. The walk-forward
     weights (if given) were chosen earlier using only data before each re-optimization;
     the account also trades to them whenever they change.
     """
     days = config.TRADING_DAYS_PER_YEAR
     period = returns.loc[start:end]
-    weights = max_sharpe_portfolio(period, rf, days)
+    weights = optimize_portfolio(period, rf, days, objective, max_weight)
 
     targets = {}
     if wf_weights is not None:
-        targets[WF_NAME] = wf_weights
-    targets[HINDSIGHT_NAME] = weights.set_index("Ticker")["Optimal_Weight"]
+        targets[wf_name(objective)] = wf_weights
+    targets[hindsight_name(objective)] = weights.set_index("Ticker")["Optimal_Weight"]
     targets["Equal-weight"] = pd.Series(1 / period.shape[1], index=period.columns)
     if "SPY" in period.columns:
         targets["SPY only"] = pd.Series({"SPY": 1.0})
@@ -393,6 +405,8 @@ def drawdown_story(name: str, value: pd.Series) -> str:
 
 
 def versus(a: float, b: float) -> str:
+    """Compare two Sharpe ratios as displayed (2 decimals), so equal-looking numbers read as level."""
+    a, b = round(a, 2), round(b, 2)
     return "ahead of" if a > b else "behind" if a < b else "level with"
 
 
@@ -731,28 +745,54 @@ with tab_opt:
         "\"perfect\" portfolio comes from knowing the future. Both are compared with two simple choices: an "
         "equal split across all assets, and holding only SPY."
     )
+    c1, c2 = st.columns(2)
+    objective_label = c1.radio(
+        "Optimize for", list(OBJECTIVE_OPTIONS), horizontal=True,
+        help="**Highest Sharpe ratio** seeks the most return per unit of risk, which relies on past returns "
+             "repeating. **Lowest volatility** seeks the smoothest ride and ignores past returns, which are the "
+             "least reliable input, so its weights tend to be steadier.",
+    )
+    min_cap = int(np.ceil(100 / len(tickers) / 5) * 5)
+    max_weight = c2.slider(
+        "Max weight per asset", min_cap, 100, 100, 5, format="%d%%",
+        help="Caps how much of the portfolio any one asset may get. 100% means no cap. A cap such as 25% forces "
+             f"the optimizer to spread the money; it can't go below {min_cap}% with {len(tickers)} assets.",
+    ) / 100
+    objective = OBJECTIVE_OPTIONS[objective_label]
+    rule = OBJECTIVE_NAMES[objective]
+    WF_NAME, HINDSIGHT_NAME = wf_name(objective), hindsight_name(objective)
+    cap_note = "no cap per asset" if max_weight >= 1 else f"at most {max_weight:.0%} per asset"
 
     if mode == "In-sample (hindsight)":
         bt_start, bt_end, frame_ms = backtest_period(returns.index.min(), returns.index.max())
         if len(returns.loc[bt_start:bt_end]) < MIN_BACKTEST_DAYS:
             st.warning("Choose a backtest period of at least 3 months.")
         else:
-            cmp = compare_strategies(returns, rf, bt_start, bt_end, REBALANCE_OPTIONS[rebalance_label], trade_cost)
-            stats = cmp["strategy_stats"]["Sharpe Ratio"]
+            cmp = compare_strategies(returns, rf, bt_start, bt_end, REBALANCE_OPTIONS[rebalance_label], trade_cost,
+                                     objective, max_weight)
+            table = cmp["strategy_stats"]
             top = cmp["weights"].set_index("Ticker")["Optimal_Weight"].nlargest(3)
             top = top[top >= 0.01]
+            if objective == "max_sharpe":
+                measure, fmt = "a Sharpe ratio of", lambda n: f"{table.loc[n, 'Sharpe Ratio']:.2f}"
+            else:
+                measure, fmt = "volatility of", lambda n: pct(table.loc[n, "Volatility"])
             st.info(
-                f"💡 **Takeaway:** the best mix in hindsight puts **{pct(top.sum(), 0)} in just {len(top)} "
-                f"asset{'s' if len(top) > 1 else ''}** ({', '.join(top.index)}) and reaches a Sharpe ratio of "
-                f"{stats[HINDSIGHT_NAME]:.2f}, vs. {stats['Equal-weight']:.2f} for an equal split"
-                + (f" and {stats['SPY only']:.2f} for SPY alone" if "SPY only" in stats else "")
-                + ". That's what betting on past winners looks like. Switch to **Walk-forward** above to see "
-                "whether the same rule holds up without hindsight."
+                f"💡 **Takeaway:** the {rule} mix in hindsight puts **{pct(top.sum(), 0)} in "
+                f"{len(top)} asset{'s' if len(top) > 1 else ''}** ({', '.join(top.index)}) and reaches "
+                f"{measure} {fmt(HINDSIGHT_NAME)}, vs. {fmt('Equal-weight')} for an equal split"
+                + (f" and {fmt('SPY only')} for SPY alone" if "SPY only" in table.index else "")
+                + ". "
+                + ((("That's what betting on past winners looks like. " if objective == "max_sharpe" else
+                     "The smoothest ride leans on the least volatile assets. ")
+                    + "Try a lower **max weight per asset** above to force a more diversified mix, or switch")
+                   if max_weight >= 1 and top.sum() > 0.6 else "Switch")
+                + " to **Walk-forward** to see whether the same rule holds up without hindsight."
             )
             left, right = st.columns([2, 3], gap="large")
 
             with left:
-                st.subheader("Max-Sharpe weights")
+                st.subheader(f"{HINDSIGHT_NAME.removesuffix(' (hindsight)')} weights")
                 w = cmp["weights"].set_index("Ticker")["Optimal_Weight"].sort_values()
                 fig = go.Figure(go.Bar(
                     x=w, y=w.index, orientation="h",
@@ -765,8 +805,9 @@ with tab_opt:
                 fig.update_xaxes(tickformat=".0%", range=[0, max(w.max() * 1.25, 0.1)])
                 show(fig)
                 st.caption(
-                    f"Fit on {bt_start:%b %d, %Y} – {bt_end:%b %d, %Y}. Long-only, fully invested. "
-                    "Solved with SciPy's SLSQP by maximizing the Sharpe ratio."
+                    f"Fit on {bt_start:%b %d, %Y} – {bt_end:%b %d, %Y}. Long-only, fully invested, {cap_note}. "
+                    "Solved with SciPy's SLSQP by "
+                    + ("maximizing the Sharpe ratio." if objective == "max_sharpe" else "minimizing volatility.")
                 )
 
             with right:
@@ -774,7 +815,7 @@ with tab_opt:
                 st.dataframe(as_percent(cmp["strategy_stats"]), width="stretch", column_config=METRIC_COLUMNS)
                 st.caption(
                     "⚠️ **In-sample backtest.** The weights were chosen using this same price history, so the "
-                    "max-Sharpe line shows the best mix in hindsight, not a strategy you could have known in "
+                    f"{rule} line shows the best mix in hindsight, not a strategy you could have known in "
                     "advance. "
                     f"All portfolios are {ASSUMPTIONS} (change this in the sidebar). Switch to **Walk-forward** "
                     "above for an out-of-sample test."
@@ -788,13 +829,14 @@ with tab_opt:
     else:
         c1, c2 = st.columns(2)
         freq_label = c1.selectbox("Re-optimize", list(REOPTIMIZE_OPTIONS),
-                                  help="How often the max-Sharpe weights are recomputed.")
+                                  help="How often the optimized weights are recomputed.")
         lookback_label = c2.selectbox("Training data", list(LOOKBACK_OPTIONS),
                                       help="Which past returns each re-optimization may use.")
         rebalance = REOPTIMIZE_OPTIONS[freq_label]
 
         try:
-            wf_daily, wf_weights = run_walk_forward(returns, rf, rebalance, LOOKBACK_OPTIONS[lookback_label])
+            wf_daily, wf_weights = run_walk_forward(returns, rf, rebalance, LOOKBACK_OPTIONS[lookback_label],
+                                                    objective, max_weight)
         except ValueError:
             st.warning(
                 "Walk-forward needs at least one year of overlapping history before its first "
@@ -806,18 +848,21 @@ with tab_opt:
                 st.warning("Choose a backtest period of at least 3 months.")
             else:
                 cmp = compare_strategies(returns, rf, bt_start, bt_end, REBALANCE_OPTIONS[rebalance_label],
-                                         trade_cost, wf_weights)
+                                         trade_cost, objective, max_weight, wf_weights)
                 g = cmp["growth"]
                 stats = cmp["strategy_stats"]["Sharpe Ratio"]
                 wf, eq, hs = stats[WF_NAME], stats["Equal-weight"], stats[HINDSIGHT_NAME]
                 st.info(
-                    f"💡 **Takeaway:** using only data available at the time, the max-Sharpe rule turned $1 into "
+                    f"💡 **Takeaway:** using only data available at the time, the {rule} rule turned $1 into "
                     f"**${g[WF_NAME].iloc[-1]:,.2f}** with a Sharpe ratio of **{wf:.2f}**, {versus(wf, eq)} a "
                     f"simple equal split ({eq:.2f})"
                     + (f" and {versus(wf, stats['SPY only'])} SPY alone ({stats['SPY only']:.2f})"
                        if "SPY only" in stats else "")
-                    + f". The same rule with hindsight shows {hs:.2f}: that gap is what knowing the future "
-                    "would have been worth, and why a backtested \"optimal\" portfolio usually overpromises."
+                    + (f". The same rule with hindsight shows {hs:.2f}: that gap is what knowing the future "
+                       "would have been worth, and why a backtested \"optimal\" portfolio usually overpromises."
+                       if hs - wf >= 0.05 else
+                       f". With hindsight the same rule shows {hs:.2f}, about the same, so this rule didn't "
+                       "depend much on predicting the future.")
                 )
 
                 st.subheader(f"Out-of-sample growth of $1, {bt_start:%b %Y} – {bt_end:%b %Y}")
@@ -829,7 +874,7 @@ with tab_opt:
                     f"before that day (including any history before the backtest period), and the account trades to "
                     f"them. All portfolios are {ASSUMPTIONS} (change this in the sidebar). The earliest start "
                     f"allows a year of training data. "
-                    f"The gray line is the max-Sharpe mix fit on this same period with hindsight, for reference."
+                    f"The gray line is the {rule} mix fit on this same period with hindsight, for reference."
                 )
 
                 st.subheader("Strategy comparison (same dates)")
@@ -1006,7 +1051,9 @@ with tab_method:
    {config.N_CLUSTERS} tiers with scikit-learn. This shows which assets behave alike, so owning
    several of them isn't real diversification.
 4. **Mean-variance optimization:** SciPy's SLSQP finds the long-only, fully invested weights
-   that maximize the Sharpe ratio, using annualized mean returns and the covariance matrix.
+   that maximize the Sharpe ratio, using annualized mean returns and the covariance matrix, or
+   (with **Lowest volatility**) that minimize volatility using the covariance matrix alone. An
+   optional **max weight per asset** caps every weight.
 5. **Backtests:** each portfolio starts fully invested at its target weights. Between rebalances its
    holdings drift with prices; on each rebalance day (set in the sidebar) it trades back to the targets
    and pays the trading cost on every dollar bought or sold. The first purchase is free.
@@ -1028,7 +1075,8 @@ Questions worth asking about any asset you own or are considering:
 - **Taxes are ignored, and trading costs are a flat rate.** Selling winners to rebalance can trigger capital
   gains tax in a taxable account, and real costs vary by broker, asset and trade size.
 - **The optimizer concentrates heavily.** Max-Sharpe weights often put most of the money in a few recent
-  winners and can change a lot from one re-optimization to the next.
+  winners and can change a lot from one re-optimization to the next. A **max weight per asset** or the
+  **Lowest volatility** objective reduces this, but doesn't remove the reliance on past data.
 - **It looks only at prices.** It ignores valuation, company fundamentals, and your own goals, time
   horizon and tax situation.
 - **The risk-free rate is fixed,** not a historical series of real interest rates.
