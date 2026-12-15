@@ -74,6 +74,7 @@ def hindsight_name(objective: str) -> str:
 MIN_BACKTEST_DAYS = 60  # about 3 months of trading days
 ANIMATION_FRAMES = 120
 ANIMATION_SPEEDS = {"Slow": 120, "Normal": 60, "Fast": 25}  # milliseconds per frame
+DEFAULT_MAX_WEIGHT = 20  # % of the optimized portfolio any one asset may hold by default
 
 # "My portfolio" tab: an example mix to replace, and its comparison strategies
 EXAMPLE_PORTFOLIO = {"SPY": 50, "QQQ": 20, "AAPL": 10, "MSFT": 10, "NVDA": 10}
@@ -502,8 +503,8 @@ with st.sidebar:
 
     st.caption(
         f"The original study used {config.START_DATE[:4]}–2025, these 9 assets, a fixed "
-        f"{config.RISK_FREE_RATE:.0%} rate, **Each asset's full history** off, and daily rebalancing with no "
-        "trading costs."
+        f"{config.RISK_FREE_RATE:.0%} rate, **Each asset's full history** off, daily rebalancing with no "
+        "trading costs, and no cap per asset in the optimizer."
     )
 
     st.subheader("Backtest assumptions")
@@ -857,11 +858,12 @@ with tab_opt:
              "repeating. **Lowest volatility** seeks the smoothest ride and ignores past returns, which are the "
              "least reliable input, so its weights tend to be steadier.",
     )
-    min_cap = int(np.ceil(100 / len(tickers) / 5) * 5)
+    min_cap = int(np.ceil(100 / len(tickers) / 5) * 5)  # a fully invested portfolio needs at least 1/n each
     max_weight = c2.slider(
-        "Max weight per asset", min_cap, 100, 100, 5, format="%d%%",
-        help="Caps how much of the portfolio any one asset may get. 100% means no cap. A cap such as 25% forces "
-             f"the optimizer to spread the money; it can't go below {min_cap}% with {len(tickers)} assets.",
+        "Max weight per asset", min_cap, 100, max(DEFAULT_MAX_WEIGHT, min_cap), 5, format="%d%%",
+        help=f"Caps how much of the portfolio any one asset may get ({DEFAULT_MAX_WEIGHT}% by default), so the "
+             "optimizer has to spread the money instead of betting on a few recent winners. 100% means no cap "
+             f"(the original study). It can't go below {min_cap}% with {len(tickers)} assets.",
     ) / 100
     objective = OBJECTIVE_OPTIONS[objective_label]
     rule = OBJECTIVE_NAMES[objective]
