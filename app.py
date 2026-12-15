@@ -334,6 +334,26 @@ def as_percent(df: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
+def months_between(a: pd.Timestamp, b: pd.Timestamp) -> str:
+    months = round((b - a).days / 30.44)
+    years, rest = divmod(months, 12)
+    parts = ([f"{years} year{'s' if years > 1 else ''}"] if years else []) + \
+            ([f"{rest} month{'s' if rest > 1 else ''}"] if rest or not years else [])
+    return " ".join(parts)
+
+
+def drawdown_story(name: str, value: pd.Series) -> str:
+    """One sentence on an asset's worst fall: how deep, when, and how long until it got back to its peak."""
+    drawdown = value / value.cummax() - 1
+    trough = drawdown.idxmin()
+    peak = value.loc[:trough].idxmax()
+    back = value.loc[trough:][value.loc[trough:] >= value[peak]]
+    story = f"**{name}** fell **{pct(-drawdown[trough], 0)}** from its peak ({peak:%b %Y} → {trough:%b %Y})"
+    if len(back):
+        return story + f" and was below that peak for **{months_between(peak, back.index[0])}**."
+    return story + f" and was still below that peak at the end of the data, {months_between(peak, value.index[-1])} later."
+
+
 def label_positions(df: pd.DataFrame, x: str, y: str) -> pd.Series:
     """Put each scatter label above its point, or to the side if a neighbor is too close."""
     nx = (df[x] - df[x].min()) / ((df[x].max() - df[x].min()) or 1)
@@ -615,10 +635,21 @@ with tab_hist:
     growth = (1 + returns).cumprod()
     st.subheader("Growth of $1 invested")
     show(line_chart(growth, highlight, "Value of $1 invested", log=True, fmt="$,.2f", tick_fmt="$,.2~f"))
+    st.caption(
+        "**How to read it:** the vertical axis rises in multiples ($1, $2, $5, $10…), so equal steps mean equal "
+        "percentage gains and a steady grower draws a straight line. Gray lines are the other assets, for context."
+    )
 
     drawdowns = growth / growth.cummax() - 1
     st.subheader("Drawdown from previous peak")
+    if highlight:
+        st.info("💡 **Could you have held on?** " + " ".join(drawdown_story(n, growth[n]) for n in highlight))
     show(line_chart(drawdowns, highlight, "Drawdown", log=False, fmt=".1%", tick_fmt=".0%"))
+    st.caption(
+        "**How to read it:** each dip shows how far below its previous high the asset was. Deeper and wider "
+        "dips were harder to sit through. Long-term returns only reach investors who stay invested through "
+        "these, so a smaller drawdown can be worth some lost growth if it keeps you from selling at the bottom."
+    )
 
     with st.expander("Show data table"):
         st.dataframe(growth.resample("ME").last().style.format("${:,.2f}"), width="stretch")
