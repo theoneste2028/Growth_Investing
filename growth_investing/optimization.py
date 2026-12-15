@@ -4,6 +4,8 @@ import numpy as np
 import pandas as pd
 from scipy.optimize import minimize
 
+from .metrics import RiskFreeRate, rate_between
+
 OBJECTIVES = ("max_sharpe", "min_volatility")
 
 
@@ -32,7 +34,7 @@ def _solve(objective, tickers: list[str], max_weight: float) -> pd.DataFrame:
 
 def max_sharpe_portfolio(
     returns: pd.DataFrame,
-    risk_free_rate: float,
+    risk_free_rate: RiskFreeRate,
     trading_days: int,
     max_weight: float = 1.0,
 ) -> pd.DataFrame:
@@ -40,8 +42,11 @@ def max_sharpe_portfolio(
 
     Constraints: weights sum to 1 (fully invested), each weight in [0, max_weight]
     (no short selling; 1 means no cap). Starts from an equal-weight guess and uses
-    SLSQP. Returns a DataFrame with columns `Ticker` and `Optimal_Weight`.
+    SLSQP. A risk-free rate series is averaged over the dates of `returns`, so a
+    walk-forward fit only sees rates from its training window. Returns a DataFrame
+    with columns `Ticker` and `Optimal_Weight`.
     """
+    risk_free_rate = rate_between(risk_free_rate, returns.index[0], returns.index[-1])
     expected_returns = returns.mean().to_numpy() * trading_days
     cov_matrix = returns.cov().to_numpy() * trading_days
 
@@ -74,7 +79,7 @@ def min_volatility_portfolio(
 
 def optimize_portfolio(
     returns: pd.DataFrame,
-    risk_free_rate: float,
+    risk_free_rate: RiskFreeRate,
     trading_days: int,
     objective: str = "max_sharpe",
     max_weight: float = 1.0,
@@ -89,7 +94,7 @@ def optimize_portfolio(
 
 def walk_forward_backtest(
     returns: pd.DataFrame,
-    risk_free_rate: float,
+    risk_free_rate: RiskFreeRate,
     trading_days: int,
     rebalance: str = "Y",
     lookback_years: int | None = None,

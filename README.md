@@ -157,7 +157,7 @@ pip install -r requirements.txt
 streamlit run app.py
 ```
 
-In the sidebar you can remove assets or type any Yahoo Finance ticker into the **Assets** box and press Enter to add it, change the date range and set the risk-free rate. Under **Backtest assumptions** you choose how often backtested portfolios rebalance (yearly by default, or quarterly, monthly, daily or never) and the trading cost charged on every dollar traded (0.10% by default). A ticker with no prices in the chosen dates (for example, a stock that listed after the end date) is skipped with an explanation. Turn on **Use latest data** to extend the analysis to the most recent trading day.
+In the sidebar you can remove assets or type any Yahoo Finance ticker into the **Assets** box and press Enter to add it, change the date range and set the risk-free rate: a fixed rate (4% by default, as in the original study) or the **historical 13-week Treasury bill yield**, averaged over the dates each number covers (about 1.6% over 2006–2025). Under **Backtest assumptions** you choose how often backtested portfolios rebalance (yearly by default, or quarterly, monthly, daily or never) and the trading cost charged on every dollar traded (0.10% by default). A ticker with no prices in the chosen dates (for example, a stock that listed after the end date) is skipped with an explanation. Turn on **Use latest data** to extend the analysis to the most recent trading day.
 
 The app is designed to explain itself. A **getting-started guide** under the title describes what each tab answers, every metric has a plain-language tooltip, and each tab shows a 💡 **takeaway** written from the current selection (for example, which asset earned the most per unit of risk, or how long an asset stayed below its old peak). The app has six tabs:
 
@@ -229,7 +229,8 @@ growth_investing/
 │   └── export.py          # Wide → long reshaping and merges for Tableau
 ├── tests/
 │   ├── test_walk_forward.py          # Unit tests: no look-ahead, schedule, constraints
-│   └── test_backtest.py              # Unit tests: drift, rebalancing, costs, contributions
+│   ├── test_backtest.py              # Unit tests: drift, rebalancing, costs, contributions
+│   └── test_metrics.py               # Unit tests: historical risk-free rates, no look-ahead
 ├── data/
 │   └── prices_snapshot.csv           # Offline price snapshot for the app
 ├── .streamlit/config.toml # Light and night (dark) themes

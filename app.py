@@ -22,6 +22,7 @@ from growth_investing.extract import (
     ticker_history_range,
 )
 from growth_investing.metrics import (
+    RiskFreeRate,
     compute_risk_metrics,
     daily_returns,
     series_stats,
@@ -51,6 +52,7 @@ GRID = "rgba(128, 128, 128, 0.2)"
 FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif'
 
 DEFAULT_TICKERS = load_tickers(config.TICKERS_FILE)
+TBILL_SYMBOL = "^IRX"  # 13-week US Treasury bill yield, in percent
 MAX_TICKERS = 20
 
 # Walk-forward backtest settings: label -> pandas period code / lookback in years
@@ -121,6 +123,12 @@ def get_prices(tickers: tuple[str, ...], start: str, end: str) -> tuple[pd.DataF
         ) from None
 
 
+@st.cache_data(ttl=timedelta(hours=1), show_spinner="Fetching Treasury bill rates...")
+def fetch_tbill_rates(start: str, end: str) -> pd.Series:
+    """Daily 13-week US Treasury bill yields (Yahoo symbol ^IRX) as annual fractions, e.g. 0.042."""
+    return download_prices([TBILL_SYMBOL], start, end)[TBILL_SYMBOL].dropna() / 100
+
+
 @st.cache_data(ttl=timedelta(minutes=15), show_spinner="Checking ticker history...")
 def history_ranges(tickers: tuple[str, ...]) -> dict:
     """First/last trading dates per ticker (None if Yahoo has none) to explain missing prices."""
@@ -128,7 +136,7 @@ def history_ranges(tickers: tuple[str, ...]) -> dict:
 
 
 @st.cache_data(show_spinner="Running the analysis...")
-def run_analysis(prices: pd.DataFrame, tickers: tuple[str, ...], rf: float) -> dict:
+def run_analysis(prices: pd.DataFrame, tickers: tuple[str, ...], rf: RiskFreeRate) -> dict:
     days = config.TRADING_DAYS_PER_YEAR
     returns = daily_returns(prices)[list(tickers)]
     metrics = compute_risk_metrics(prices[list(tickers)], returns, rf, days)
@@ -138,7 +146,7 @@ def run_analysis(prices: pd.DataFrame, tickers: tuple[str, ...], rf: float) -> d
 
 @st.cache_data(show_spinner="Running the walk-forward backtest...")
 def run_walk_forward(
-    returns: pd.DataFrame, rf: float, rebalance: str, lookback_years: int | None, objective: str, max_weight: float
+    returns: pd.DataFrame, rf: RiskFreeRate, rebalance: str, lookback_years: int | None, objective: str, max_weight: float
 ) -> tuple[pd.Series, pd.DataFrame]:
     return walk_forward_backtest(returns, rf, config.TRADING_DAYS_PER_YEAR, rebalance, lookback_years,
                                  objective=objective, max_weight=max_weight)
@@ -146,7 +154,7 @@ def run_walk_forward(
 
 @st.cache_data(show_spinner="Simulating your portfolio...")
 def simulate_mine(
-    returns: pd.DataFrame, weights: pd.Series, rf: float, rebalance: str | None, cost: float,
+    returns: pd.DataFrame, weights: pd.Series, rf: RiskFreeRate, rebalance: str | None, cost: float,
     initial: float, monthly: float,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Your mix vs. SPY alone and an equal split of your holdings, with the same deposits, schedule and costs."""
@@ -169,7 +177,7 @@ def simulate_mine(
 
 @st.cache_data(show_spinner="Running the backtest...")
 def compare_strategies(
-    returns: pd.DataFrame, rf: float, start: pd.Timestamp, end: pd.Timestamp,
+    returns: pd.DataFrame, rf: RiskFreeRate, start: pd.Timestamp, end: pd.Timestamp,
     rebalance: str | None, cost: float, objective: str, max_weight: float, wf_weights: pd.DataFrame | None = None,
 ) -> dict:
     """Backtest each strategy over [start, end], rebalanced on the same schedule and charged the same costs.
@@ -443,11 +451,28 @@ with st.sidebar:
     else:
         end = st.date_input("End date (exclusive)", value=date.fromisoformat(config.END_DATE),
                             min_value=date(1990, 1, 2), max_value=date.today() + timedelta(days=1))
-    rf = st.slider(
-        "Risk-free rate", 0.0, 8.0, config.RISK_FREE_RATE * 100, 0.25, format="%.2f%%",
-        help="The return you could earn with almost no risk, such as Treasury bonds. The Sharpe ratio only "
-             "credits an asset for growth above this rate, so raising it makes risky assets look less attractive.",
-    ) / 100
+    rf_mode = st.radio(
+        "Risk-free rate", ["Fixed", "Historical T-bill"], horizontal=True,
+        help="The return you could earn with almost no risk. The Sharpe ratio only credits an asset for growth "
+             "above this rate, so a higher rate makes risky assets look less attractive. **Fixed** uses one rate "
+             "for every period (the original study used 4%). **Historical T-bill** uses the actual 13-week "
+             "Treasury bill yield, averaged over the dates each number covers: near 0% in 2009–2015 and "
+             "2020–2021, about 4–5% in 2007 and 2023–2024.",
+    )
+    fixed_rf = config.RISK_FREE_RATE
+    if rf_mode == "Fixed":
+        fixed_rf = st.slider("Fixed rate", 0.0, 8.0, config.RISK_FREE_RATE * 100, 0.25, format="%.2f%%") / 100
+    rf: RiskFreeRate = fixed_rf
+
+    if rf_mode == "Historical T-bill":
+        try:
+            rf = fetch_tbill_rates(start.isoformat(), end.isoformat())
+            if rf.empty:
+                raise ValueError("no rates in these dates")
+            st.caption(f"Average 13-week T-bill yield over these dates: **{rf.mean():.2%}**.")
+        except Exception:
+            rf = fixed_rf
+            st.warning(f"Treasury bill rates couldn't be loaded, so a fixed {fixed_rf:.0%} rate is used instead.")
 
     st.caption(
         f"The defaults reproduce the original study: {config.START_DATE[:4]}–2025, "
@@ -1078,7 +1103,9 @@ with tab_method:
 2. **Metrics:** using {config.TRADING_DAYS_PER_YEAR} trading days a year and the risk-free rate from the sidebar:
    - **CAGR** = (last price / first price)^(1 / years traded) − 1, over each asset's own history
    - **Volatility** = standard deviation of daily returns × √{config.TRADING_DAYS_PER_YEAR}
-   - **Sharpe ratio** = (CAGR − risk-free rate) / volatility
+   - **Sharpe ratio** = (CAGR − risk-free rate) / volatility. The rate is either the fixed rate from the
+     sidebar or, with **Historical T-bill**, the average 13-week Treasury bill yield (Yahoo symbol `^IRX`)
+     over the same dates. Walk-forward fits use only the rates from their own training window.
    - **Max drawdown** = steepest fall from a previous peak
 3. **K-Means clustering:** assets are standardized on CAGR and volatility, then split into
    {config.N_CLUSTERS} tiers with scikit-learn. This shows which assets behave alike, so owning
@@ -1113,7 +1140,8 @@ Questions worth asking about any asset you own or are considering:
   **Lowest volatility** objective reduces this, but doesn't remove the reliance on past data.
 - **It looks only at prices.** It ignores valuation, company fundamentals, and your own goals, time
   horizon and tax situation.
-- **The risk-free rate is fixed,** not a historical series of real interest rates.
+- **The risk-free rate is an average.** With **Historical T-bill**, each Sharpe ratio uses the average
+  13-week Treasury bill yield over the dates it covers, not the rate on each day.
 - **Shared window:** volatility, drawdown and the optimization use only dates when **every** selected
   asset traded, so a late IPO (for example, META in 2012) shortens that window for all assets.
 - **Past performance doesn't guarantee future results.** This is an educational tool, not investment

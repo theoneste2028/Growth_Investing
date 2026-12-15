@@ -4,6 +4,26 @@ import numpy as np
 import pandas as pd
 
 
+RiskFreeRate = float | pd.Series
+
+
+def rate_between(rate: RiskFreeRate, start: pd.Timestamp, end: pd.Timestamp) -> float:
+    """The annual risk-free rate to use for [start, end].
+
+    `rate` is either a fixed annual rate or a daily series of annual rates (e.g. 13-week
+    T-bill yields as fractions), in which case it is averaged over the dates in the
+    window. Before the series starts, its first value is used.
+    """
+    if not isinstance(rate, pd.Series):
+        return float(rate)
+    rate = rate.dropna()
+    window = rate.loc[start:end]
+    if len(window):
+        return float(window.mean())
+    earlier = rate.loc[:end]
+    return float(earlier.iloc[-1] if len(earlier) else rate.iloc[0])
+
+
 def daily_returns(prices: pd.DataFrame) -> pd.DataFrame:
     """Daily percentage returns, keeping only dates where every ticker traded.
 
@@ -37,10 +57,11 @@ def max_drawdown(returns: pd.DataFrame) -> pd.Series:
 def compute_risk_metrics(
     prices: pd.DataFrame,
     returns: pd.DataFrame,
-    risk_free_rate: float,
+    risk_free_rate: RiskFreeRate,
     trading_days: int,
 ) -> pd.DataFrame:
     """Build the per-ticker metrics table (index = ticker)."""
+    risk_free_rate = rate_between(risk_free_rate, prices.index[0], prices.index[-1])
     growth = cagr(prices, trading_days)
     vol = annualized_volatility(returns, trading_days)
     metrics = pd.DataFrame({
@@ -59,8 +80,9 @@ def portfolio_growth(returns: pd.DataFrame, weights: pd.Series) -> pd.Series:
     return (1 + returns @ aligned).cumprod()
 
 
-def series_stats(daily: pd.Series, risk_free_rate: float, trading_days: int) -> dict[str, float]:
+def series_stats(daily: pd.Series, risk_free_rate: RiskFreeRate, trading_days: int) -> dict[str, float]:
     """CAGR, volatility, Sharpe and max drawdown for one daily-return series."""
+    risk_free_rate = rate_between(risk_free_rate, daily.index[0], daily.index[-1])
     growth = (1 + daily).cumprod()
     years = len(daily) / trading_days
     growth_rate = growth.iloc[-1] ** (1 / years) - 1
