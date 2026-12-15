@@ -354,6 +354,10 @@ def drawdown_story(name: str, value: pd.Series) -> str:
     return story + f" and was still below that peak at the end of the data, {months_between(peak, value.index[-1])} later."
 
 
+def versus(a: float, b: float) -> str:
+    return "ahead of" if a > b else "behind" if a < b else "level with"
+
+
 def label_positions(df: pd.DataFrame, x: str, y: str) -> pd.Series:
     """Put each scatter label above its point, or to the side if a neighbor is too close."""
     nx = (df[x] - df[x].min()) / ((df[x].max() - df[x].min()) or 1)
@@ -663,6 +667,12 @@ with tab_opt:
         help="In-sample picks one set of weights using the whole period, then tests them on that same period. "
              "Walk-forward re-optimizes on a schedule using only data available at the time.",
     )
+    st.caption(
+        "**In-sample** asks: *looking back, what was the best mix?* **Walk-forward** asks: *if you had followed "
+        "the same rule in real time, what would you have earned?* The gap between them shows how much of a "
+        "\"perfect\" portfolio comes from knowing the future. Both are compared with two simple choices: an "
+        "equal split across all assets, and holding only SPY."
+    )
 
     if mode == "In-sample (hindsight)":
         bt_start, bt_end, frame_ms = backtest_period(returns.index.min(), returns.index.max())
@@ -670,6 +680,17 @@ with tab_opt:
             st.warning("Choose a backtest period of at least 3 months.")
         else:
             cmp = compare_strategies(returns, rf, bt_start, bt_end)
+            stats = cmp["strategy_stats"]["Sharpe Ratio"]
+            top = cmp["weights"].set_index("Ticker")["Optimal_Weight"].nlargest(3)
+            top = top[top >= 0.01]
+            st.info(
+                f"💡 **Takeaway:** the best mix in hindsight puts **{pct(top.sum(), 0)} in just {len(top)} "
+                f"asset{'s' if len(top) > 1 else ''}** ({', '.join(top.index)}) and reaches a Sharpe ratio of "
+                f"{stats[HINDSIGHT_NAME]:.2f}, vs. {stats['Equal-weight']:.2f} for an equal split"
+                + (f" and {stats['SPY only']:.2f} for SPY alone" if "SPY only" in stats else "")
+                + ". That's what betting on past winners looks like. Switch to **Walk-forward** above to see "
+                "whether the same rule holds up without hindsight."
+            )
             left, right = st.columns([2, 3], gap="large")
 
             with left:
@@ -727,6 +748,17 @@ with tab_opt:
             else:
                 cmp = compare_strategies(returns, rf, bt_start, bt_end, wf_daily)
                 g = cmp["growth"]
+                stats = cmp["strategy_stats"]["Sharpe Ratio"]
+                wf, eq, hs = stats[WF_NAME], stats["Equal-weight"], stats[HINDSIGHT_NAME]
+                st.info(
+                    f"💡 **Takeaway:** using only data available at the time, the max-Sharpe rule turned $1 into "
+                    f"**${g[WF_NAME].iloc[-1]:,.2f}** with a Sharpe ratio of **{wf:.2f}**, {versus(wf, eq)} a "
+                    f"simple equal split ({eq:.2f})"
+                    + (f" and {versus(wf, stats['SPY only'])} SPY alone ({stats['SPY only']:.2f})"
+                       if "SPY only" in stats else "")
+                    + f". The same rule with hindsight shows {hs:.2f}: that gap is what knowing the future "
+                    "would have been worth, and why a backtested \"optimal\" portfolio usually overpromises."
+                )
 
                 st.subheader(f"Out-of-sample growth of $1, {bt_start:%b %Y} – {bt_end:%b %Y}")
                 highlight = [c for c in g.columns if c != HINDSIGHT_NAME]
@@ -764,6 +796,11 @@ with tab_opt:
                 fig.update_yaxes(autorange="reversed", type="category", showgrid=False)
                 fig.update_xaxes(side="top", showgrid=False)
                 show(fig)
+                st.caption(
+                    "**How to read it:** each row is one re-optimization, and darker cells got more of the money. "
+                    "Big jumps from row to row mean the \"optimal\" mix leans heavily on recent history, which "
+                    "is a sign of how fragile it is. Rebalancing that often would also cost fees and taxes."
+                )
 
                 with st.expander("Show weights table"):
                     table = shown_weights.copy()
