@@ -11,6 +11,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from growth_investing import config
+from growth_investing.backtest import REBALANCE_OPTIONS, simulate
 from growth_investing.clustering import cluster_assets
 from growth_investing.extract import (
     MissingTickersError,
@@ -53,7 +54,7 @@ DEFAULT_TICKERS = load_tickers(config.TICKERS_FILE)
 MAX_TICKERS = 20
 
 # Walk-forward backtest settings: label -> pandas period code / lookback in years
-REBALANCE_OPTIONS = {"Yearly": "Y", "Quarterly": "Q", "Monthly": "M"}
+REOPTIMIZE_OPTIONS = {"Yearly": "Y", "Quarterly": "Q", "Monthly": "M"}
 LOOKBACK_OPTIONS = {"All past data (expanding)": None, "Last 5 years": 5, "Last 3 years": 3}
 WF_NAME = "Walk-forward max-Sharpe"
 HINDSIGHT_NAME = "Max-Sharpe (hindsight)"
@@ -127,30 +128,34 @@ def run_walk_forward(
 
 @st.cache_data(show_spinner="Running the backtest...")
 def compare_strategies(
-    returns: pd.DataFrame, rf: float, start: pd.Timestamp, end: pd.Timestamp, wf_daily: pd.Series | None = None
+    returns: pd.DataFrame, rf: float, start: pd.Timestamp, end: pd.Timestamp,
+    rebalance: str | None, cost: float, wf_weights: pd.DataFrame | None = None,
 ) -> dict:
-    """Backtest each strategy over [start, end], all rebalanced daily.
+    """Backtest each strategy over [start, end], rebalanced on the same schedule and charged the same costs.
 
     The hindsight max-Sharpe weights are fit on that same window. The walk-forward
-    returns (if given) were produced earlier using only data before each rebalance.
+    weights (if given) were chosen earlier using only data before each re-optimization;
+    the account also trades to them whenever they change.
     """
     days = config.TRADING_DAYS_PER_YEAR
     period = returns.loc[start:end]
     weights = max_sharpe_portfolio(period, rf, days)
-    hindsight = weights.set_index("Ticker")["Optimal_Weight"]
 
-    daily = {}
-    if wf_daily is not None:
-        daily[WF_NAME] = wf_daily.loc[start:end]
-    daily[HINDSIGHT_NAME] = period @ hindsight.reindex(period.columns)
-    daily["Equal-weight"] = period.mean(axis=1)
+    targets = {}
+    if wf_weights is not None:
+        targets[WF_NAME] = wf_weights
+    targets[HINDSIGHT_NAME] = weights.set_index("Ticker")["Optimal_Weight"]
+    targets["Equal-weight"] = pd.Series(1 / period.shape[1], index=period.columns)
     if "SPY" in period.columns:
-        daily["SPY only"] = period["SPY"]
+        targets["SPY only"] = pd.Series({"SPY": 1.0})
 
+    sims = {name: simulate(period, t, rebalance, cost, trading_days=days) for name, t in targets.items()}
+    stats = pd.DataFrame({name: series_stats(sim.returns, rf, days) for name, sim in sims.items()}).T
+    stats["Yearly turnover"] = pd.Series({name: sim.turnover for name, sim in sims.items()})
     return {
         "weights": weights,
-        "growth": pd.DataFrame({name: (1 + d).cumprod() for name, d in daily.items()}),
-        "strategy_stats": pd.DataFrame({name: series_stats(d, rf, days) for name, d in daily.items()}).T,
+        "growth": pd.DataFrame({name: sim.value for name, sim in sims.items()}),
+        "strategy_stats": stats,
     }
 
 
@@ -307,7 +312,7 @@ def backtest_period(first: pd.Timestamp, last: pd.Timestamp) -> tuple[pd.Timesta
     return pd.Timestamp(start_d), pd.Timestamp(end_d), ANIMATION_SPEEDS[speed]
 
 
-PCT_COLS = ["CAGR", "Volatility", "Max Drawdown"]
+PCT_COLS = ["CAGR", "Volatility", "Max Drawdown", "Yearly turnover"]
 # Plain-language definitions, shown as tooltips on table headers and headline numbers.
 HELP = {
     "CAGR": "Compound annual growth rate: the steady yearly return that would turn the first price into the "
@@ -318,19 +323,23 @@ HELP = {
                     "growth worth the risk? Above 1 is strong for a single asset; compare assets with each other.",
     "Max Drawdown": "The worst fall from a previous peak, for example -50% means half the value was lost at one "
                     "point. Ask yourself whether you would have held on through it.",
+    "Yearly turnover": "Share of the portfolio bought or sold in an average year. More trading means more costs "
+                       "and, in a taxable account, more taxes. Buy and hold is 0%.",
 }
 METRIC_COLUMNS = {
     "CAGR": st.column_config.NumberColumn(format="%.1f%%", help=HELP["CAGR"]),
     "Volatility": st.column_config.NumberColumn(format="%.1f%%", help=HELP["Volatility"]),
     "Sharpe Ratio": st.column_config.NumberColumn(format="%.2f", help=HELP["Sharpe Ratio"]),
     "Max Drawdown": st.column_config.NumberColumn(format="%.1f%%", help=HELP["Max Drawdown"]),
+    "Yearly turnover": st.column_config.NumberColumn(format="%.0f%%", help=HELP["Yearly turnover"]),
 }
 
 
 def as_percent(df: pd.DataFrame) -> pd.DataFrame:
     """Scale fraction columns to 0-100 so tables show a consistent 1-decimal percent."""
     out = df.copy()
-    out[PCT_COLS] = out[PCT_COLS] * 100
+    cols = [c for c in PCT_COLS if c in out.columns]
+    out[cols] = out[cols] * 100
     return out
 
 
@@ -401,9 +410,28 @@ with st.sidebar:
         f"The defaults reproduce the original study: {config.START_DATE[:4]}–2025, "
         f"9 assets, {config.RISK_FREE_RATE:.0%} risk-free rate."
     )
+
+    st.subheader("Backtest assumptions")
+    rebalance_label = st.selectbox(
+        "Rebalance", list(REBALANCE_OPTIONS),
+        help="How often each backtested portfolio trades back to its target weights. Between rebalances, "
+             "holdings drift with prices, as in a real account. Most long-term investors rebalance yearly or "
+             "less; daily rebalancing (the original study) is unrealistic and costly.",
+    )
+    trade_cost = st.slider(
+        "Trading cost", 0.0, 1.0, 0.10, 0.05, format="%.2f%%",
+        help="Share of every dollar bought or sold lost to commissions, bid-ask spreads and price impact. "
+             "Large US stocks and ETFs typically cost 0.01–0.10%. The first purchase is free, so this only "
+             "charges for rebalancing. Taxes are not modeled.",
+    ) / 100
     st.divider()
     st.markdown(f"[Source code on GitHub]({REPO_URL})  \n[Tableau Public dashboard]({TABLEAU_URL})")
     st.caption("🌙 For the night theme, open the **⋮** menu (top right) and choose **Dark**.")
+
+ASSUMPTIONS = (
+    "bought and held (never rebalanced)" if REBALANCE_OPTIONS[rebalance_label] is None
+    else f"rebalanced {rebalance_label.lower()}"
+) + f", with {trade_cost:.2%} trading costs"
 
 # Typed entries may be lowercase or comma-separated ("avgo, vti"); normalize and de-duplicate.
 tickers = tuple(dict.fromkeys(
@@ -679,7 +707,7 @@ with tab_opt:
         if len(returns.loc[bt_start:bt_end]) < MIN_BACKTEST_DAYS:
             st.warning("Choose a backtest period of at least 3 months.")
         else:
-            cmp = compare_strategies(returns, rf, bt_start, bt_end)
+            cmp = compare_strategies(returns, rf, bt_start, bt_end, REBALANCE_OPTIONS[rebalance_label], trade_cost)
             stats = cmp["strategy_stats"]["Sharpe Ratio"]
             top = cmp["weights"].set_index("Ticker")["Optimal_Weight"].nlargest(3)
             top = top[top >= 0.01]
@@ -717,8 +745,9 @@ with tab_opt:
                 st.caption(
                     "⚠️ **In-sample backtest.** The weights were chosen using this same price history, so the "
                     "max-Sharpe line shows the best mix in hindsight, not a strategy you could have known in "
-                    "advance. Portfolios are rebalanced daily. Switch to **Walk-forward** above for an "
-                    "out-of-sample test."
+                    "advance. "
+                    f"All portfolios are {ASSUMPTIONS} (change this in the sidebar). Switch to **Walk-forward** "
+                    "above for an out-of-sample test."
                 )
 
             st.subheader(f"Backtest: growth of $1, {bt_start:%b %Y} – {bt_end:%b %Y}")
@@ -728,11 +757,11 @@ with tab_opt:
 
     else:
         c1, c2 = st.columns(2)
-        freq_label = c1.selectbox("Re-optimize", list(REBALANCE_OPTIONS),
+        freq_label = c1.selectbox("Re-optimize", list(REOPTIMIZE_OPTIONS),
                                   help="How often the max-Sharpe weights are recomputed.")
         lookback_label = c2.selectbox("Training data", list(LOOKBACK_OPTIONS),
                                       help="Which past returns each re-optimization may use.")
-        rebalance = REBALANCE_OPTIONS[freq_label]
+        rebalance = REOPTIMIZE_OPTIONS[freq_label]
 
         try:
             wf_daily, wf_weights = run_walk_forward(returns, rf, rebalance, LOOKBACK_OPTIONS[lookback_label])
@@ -746,7 +775,8 @@ with tab_opt:
             if len(wf_daily.loc[bt_start:bt_end]) < MIN_BACKTEST_DAYS:
                 st.warning("Choose a backtest period of at least 3 months.")
             else:
-                cmp = compare_strategies(returns, rf, bt_start, bt_end, wf_daily)
+                cmp = compare_strategies(returns, rf, bt_start, bt_end, REBALANCE_OPTIONS[rebalance_label],
+                                         trade_cost, wf_weights)
                 g = cmp["growth"]
                 stats = cmp["strategy_stats"]["Sharpe Ratio"]
                 wf, eq, hs = stats[WF_NAME], stats["Equal-weight"], stats[HINDSIGHT_NAME]
@@ -766,8 +796,9 @@ with tab_opt:
                 st.caption(
                     f"Press **▶ Play** to replay the backtest day by day. On the first trading day of each "
                     f"{freq_label.lower().removesuffix('ly')}, the weights are re-solved using only returns from "
-                    f"before that day (including any history before the backtest period), then held (rebalanced "
-                    f"daily) until the next re-optimization. The earliest start allows a year of training data. "
+                    f"before that day (including any history before the backtest period), and the account trades to "
+                    f"them. All portfolios are {ASSUMPTIONS} (change this in the sidebar). The earliest start "
+                    f"allows a year of training data. "
                     f"The gray line is the max-Sharpe mix fit on this same period with hindsight, for reference."
                 )
 
@@ -810,7 +841,7 @@ with tab_opt:
 
                 st.caption(
                     "⚠️ The weights use only past data, but the list of assets was still picked in hindsight "
-                    "(today's winners), and trading costs and taxes are ignored, so real results would be lower."
+                    "(today's winners), and taxes are ignored, so real results would be lower."
                 )
 
 # ---------------------------------------------------------------------------
@@ -840,6 +871,9 @@ with tab_method:
    several of them isn't real diversification.
 4. **Mean-variance optimization:** SciPy's SLSQP finds the long-only, fully invested weights
    that maximize the Sharpe ratio, using annualized mean returns and the covariance matrix.
+5. **Backtests:** each portfolio starts fully invested at its target weights. Between rebalances its
+   holdings drift with prices; on each rebalance day (set in the sidebar) it trades back to the targets
+   and pays the trading cost on every dollar bought or sold. The first purchase is free.
 
 ### Using this tool as a long-term investor
 Questions worth asking about any asset you own or are considering:
@@ -855,7 +889,8 @@ Questions worth asking about any asset you own or are considering:
 ### What this tool can't tell you
 - **The asset list was picked with hindsight.** The Mag-7 are famous because they won, so results using
   them overstate what an investor could have expected at the start.
-- **Trading costs and taxes are ignored.** Real results would be lower, especially with frequent rebalancing.
+- **Taxes are ignored, and trading costs are a flat rate.** Selling winners to rebalance can trigger capital
+  gains tax in a taxable account, and real costs vary by broker, asset and trade size.
 - **The optimizer concentrates heavily.** Max-Sharpe weights often put most of the money in a few recent
   winners and can change a lot from one re-optimization to the next.
 - **It looks only at prices.** It ignores valuation, company fundamentals, and your own goals, time

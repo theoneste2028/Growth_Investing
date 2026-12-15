@@ -157,17 +157,17 @@ pip install -r requirements.txt
 streamlit run app.py
 ```
 
-In the sidebar you can remove assets or type any Yahoo Finance ticker into the **Assets** box and press Enter to add it, change the date range and set the risk-free rate. A ticker with no prices in the chosen dates (for example, a stock that listed after the end date) is skipped with an explanation. Turn on **Use latest data** to extend the analysis to the most recent trading day.
+In the sidebar you can remove assets or type any Yahoo Finance ticker into the **Assets** box and press Enter to add it, change the date range and set the risk-free rate. Under **Backtest assumptions** you choose how often backtested portfolios rebalance (yearly by default, or quarterly, monthly, daily or never) and the trading cost charged on every dollar traded (0.10% by default). A ticker with no prices in the chosen dates (for example, a stock that listed after the end date) is skipped with an explanation. Turn on **Use latest data** to extend the analysis to the most recent trading day.
 
 The app is designed to explain itself. A **getting-started guide** under the title describes what each tab answers, every metric has a plain-language tooltip, and each tab shows a 💡 **takeaway** written from the current selection (for example, which asset earned the most per unit of risk, or how long an asset stayed below its old peak). The app has five tabs:
 
 - **Risk vs. return:** headline numbers, a growth-vs-volatility scatter plot colored by K-Means tier, Sharpe ratio rankings and the full metrics table.
 - **Price history:** growth of $1 and drawdown charts, with up to 3 assets highlighted.
-- **Optimal portfolio:** max-Sharpe weights and a backtest against an equal-weight portfolio and SPY.
+- **Optimal portfolio:** max-Sharpe weights and a backtest against an equal-weight portfolio and SPY. Holdings drift with prices between rebalances, each trade pays the trading cost, and a **Yearly turnover** column shows how much each strategy trades.
   - **Backtest period:** a date slider picks the window to backtest; every strategy starts with $1 on its first day.
   - **Animated replay:** press **▶ Play** to watch the backtest unfold day by day, with each line labeled by its current value. You can also Pause, Replay, drag the date scrubber under the chart, and pick the animation speed.
   - **In-sample (hindsight):** one set of weights fit on the chosen period, then tested on that same period (the original study).
-  - **Walk-forward (out-of-sample):** the weights are re-solved yearly, quarterly or monthly using only past data (all of it, or the last 3 or 5 years), including history from before the backtest period. They are held until the next re-optimization. A heatmap shows the weights chosen at each date. With the defaults, walk-forward max-Sharpe (Sharpe 1.01, Jan 2014 – Dec 2025) beats SPY (0.55) but trails a simple equal-weight portfolio (1.08); weights fit with hindsight on the same dates reach 1.42.
+  - **Walk-forward (out-of-sample):** the weights are re-solved yearly, quarterly or monthly using only past data (all of it, or the last 3 or 5 years), including history from before the backtest period. They are held until the next re-optimization. A heatmap shows the weights chosen at each date. With the defaults (yearly rebalancing, 0.10% trading costs), walk-forward max-Sharpe (Sharpe 1.05, Jan 2014 – Dec 2025) beats SPY (0.55) but trails a simple equal-weight portfolio (1.14); weights fit with hindsight on the same dates reach 1.43. With daily rebalancing and no costs, as in the original study, the figures are 1.01, 0.55, 1.08 and 1.42.
 - **Tableau dashboard:** the original dashboard, embedded.
 - **Methodology:** formulas, questions to ask as a long-term investor, what the tool can't tell you, and the original findings.
 
@@ -222,9 +222,11 @@ growth_investing/
 │   ├── metrics.py         # Daily returns, CAGR, volatility, Sharpe, max drawdown
 │   ├── clustering.py      # K-Means risk/reward tiers
 │   ├── optimization.py    # Max-Sharpe portfolio via SLSQP + walk-forward backtest
+│   ├── backtest.py        # Account simulation: rebalancing, trading costs, contributions
 │   └── export.py          # Wide → long reshaping and merges for Tableau
 ├── tests/
-│   └── test_walk_forward.py          # Unit tests: no look-ahead, schedule, constraints
+│   ├── test_walk_forward.py          # Unit tests: no look-ahead, schedule, constraints
+│   └── test_backtest.py              # Unit tests: drift, rebalancing, costs, contributions
 ├── data/
 │   └── prices_snapshot.csv           # Offline price snapshot for the app
 ├── .streamlit/config.toml # Light and night (dark) themes
