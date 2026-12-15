@@ -1,7 +1,15 @@
 [theme]
-base = "light"
-primaryColor = "#257de0"
 font = "sans serif"
+
+# Light (day) and dark (night) themes. Visitors switch between them, or follow
+# their system setting, from the app menu (⋮) in the top-right corner.
+[theme.light]
+primaryColor = "#257de0"
+
+[theme.dark]
+primaryColor = "#257de0"
+backgroundColor = "#0e1117"
+secondaryBackgroundColor = "#1a1f2b"
 
 [server]
 headless = true

@@ -40,12 +40,13 @@ TABLEAU_EMBED_URL = (
     "?:embed=y&:showVizHome=no&:display_count=n&:toolbar=yes"
 )
 
-# Validated categorical slots (colorblind-safe as a set of 3) + chart chrome
+# Validated categorical slots (colorblind-safe as a set of 3), readable on light and dark backgrounds
 SERIES = ["#257de0", "#f47230", "#00b894"]
-MUTED = "#c2c2c2"
-GRID = "#e7e7e7"
-INK = "#191919"
-INK_2 = "#666666"
+# Chart chrome works on both the light and the night (dark) theme: text colors are left to
+# Streamlit's chart theme, which recolors them in the browser when the visitor switches themes,
+# and the rest are translucent grays that read on either background.
+MUTED = "rgba(128, 128, 128, 0.6)"
+GRID = "rgba(128, 128, 128, 0.2)"
 FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif'
 
 DEFAULT_TICKERS = load_tickers(config.TICKERS_FILE)
@@ -158,21 +159,23 @@ def compare_strategies(
 # ---------------------------------------------------------------------------
 def style(fig: go.Figure, height: int = 460, y_title: str = "", x_title: str = "") -> go.Figure:
     fig.update_layout(
-        template="plotly_white",
         height=height,
-        font=dict(family=FONT, color=INK_2, size=13),
+        font=dict(family=FONT, size=13),
+        paper_bgcolor="rgba(0, 0, 0, 0)",
+        plot_bgcolor="rgba(0, 0, 0, 0)",
         margin=dict(l=10, r=10, t=30, b=10),
         hoverlabel=dict(font=dict(family=FONT)),
         legend=dict(orientation="h", yanchor="bottom", y=1.02, x=0, title=None),
     )
-    axis = dict(gridcolor=GRID, linecolor=MUTED, zeroline=False, title_font=dict(color=INK_2))
+    axis = dict(gridcolor=GRID, linecolor=MUTED, zeroline=False)
     fig.update_xaxes(title=x_title, **axis)
     fig.update_yaxes(title=y_title, **axis)
     return fig
 
 
 def show(fig: go.Figure) -> None:
-    st.plotly_chart(fig, theme=None, width="stretch", config={"displaylogo": False})
+    # theme="streamlit" colors the text for the visitor's light or dark theme.
+    st.plotly_chart(fig, theme="streamlit", width="stretch", config={"displaylogo": False})
 
 
 def pct(x: float, digits: int = 1) -> str:
@@ -196,7 +199,7 @@ def line_chart(df: pd.DataFrame, highlight: list[str], y_title: str, log: bool, 
             fig.add_annotation(
                 # Annotations on a log axis are positioned in log10 units
                 x=series.index[-1], y=np.log10(series.iloc[-1]) if log else series.iloc[-1], text=f"<b>{name}</b>",
-                showarrow=False, xanchor="left", xshift=6, font=dict(color=INK, size=12),
+                showarrow=False, xanchor="left", xshift=6, font=dict(size=12),
                 yref="y",
             )
     style(fig, y_title=y_title)
@@ -240,11 +243,11 @@ def animated_growth_chart(g: pd.DataFrame, highlight: list[str], frame_ms: int) 
         ys = spread_labels([np.log10(last[n]) for n in highlight], gap)
         labels = [
             dict(x=upto.index[-1], y=y, yref="y", text=f"<b>{n}</b> ${last[n]:,.2f}", showarrow=False,
-                 xanchor="left", xshift=6, font=dict(color=INK, size=12))
+                 xanchor="left", xshift=6, font=dict(size=12))
             for n, y in zip(highlight, ys)
         ]
         date = dict(x=0.01, y=0.99, xref="paper", yref="paper", xanchor="left", yanchor="top", showarrow=False,
-                    text=f"{upto.index[-1]:%b %d, %Y}", font=dict(color=INK_2, size=20))
+                    text=f"{upto.index[-1]:%b %d, %Y}", font=dict(size=20), opacity=0.7)
         return labels + [date]
 
     step = max(1, len(g) // 400)  # thin the animation frames; the last frame is full detail
@@ -270,7 +273,7 @@ def animated_growth_chart(g: pd.DataFrame, highlight: list[str], frame_ms: int) 
         margin=dict(r=label_room, t=60, b=90),
         updatemenus=[dict(
             type="buttons", direction="left", showactive=False, x=0, y=1.03, xanchor="left", yanchor="bottom",
-            pad=dict(t=0, r=10), font=dict(color=INK, size=12), bgcolor="#ffffff", bordercolor=MUTED,
+            pad=dict(t=0, r=10), font=dict(size=12), bgcolor=GRID, bordercolor=MUTED,
             buttons=[
                 dict(label="▶ Play", method="animate", args=[None, {**play, "fromcurrent": True}]),
                 dict(label="⏸ Pause", method="animate",
@@ -280,7 +283,7 @@ def animated_growth_chart(g: pd.DataFrame, highlight: list[str], frame_ms: int) 
         )],
         sliders=[dict(
             active=len(frames) - 1, x=0, len=1, y=-0.07, xanchor="left", yanchor="top",
-            pad=dict(t=0, b=0), currentvalue=dict(visible=False), font=dict(color=INK_2, size=11),
+            pad=dict(t=0, b=0), currentvalue=dict(visible=False), font=dict(size=11),
             bgcolor=GRID, bordercolor=MUTED, activebgcolor=SERIES[0], tickcolor=MUTED,
             steps=[dict(
                 method="animate", label=f"{g.index[int(f.name) - 1]:%b %Y}" if i % every == 0 else "",
@@ -361,6 +364,7 @@ with st.sidebar:
     )
     st.divider()
     st.markdown(f"[Source code on GitHub]({REPO_URL})  \n[Tableau Public dashboard]({TABLEAU_URL})")
+    st.caption("🌙 For the night theme, open the **⋮** menu (top right) and choose **Dark**.")
 
 # Typed entries may be lowercase or comma-separated ("avgo, vti"); normalize and de-duplicate.
 tickers = tuple(dict.fromkeys(
@@ -489,8 +493,8 @@ with tab_rr:
             d = clustered[clustered["Cluster_Label"] == tier]
             fig.add_trace(go.Scatter(
                 x=d["Volatility"], y=d["CAGR"], name=tier, mode="markers+text",
-                text=d.index, textposition=positions[d.index].tolist(), textfont=dict(color=INK, size=12),
-                marker=dict(size=13, color=SERIES[i], line=dict(color="#ffffff", width=2)),
+                text=d.index, textposition=positions[d.index].tolist(), textfont=dict(size=12),
+                marker=dict(size=13, color=SERIES[i], line=dict(color=GRID, width=1)),
                 customdata=d[["Sharpe Ratio", "Max Drawdown"]],
                 hovertemplate=(
                     "<b>%{text}</b> · " + tier + "<br>CAGR %{y:.1%} · Volatility %{x:.1%}"
@@ -509,7 +513,7 @@ with tab_rr:
         fig = go.Figure(go.Bar(
             x=ranked, y=ranked.index, orientation="h",
             marker=dict(color=SERIES[0], cornerradius=4),
-            text=[f"{v:.2f}" for v in ranked], textposition="outside", textfont=dict(color=INK),
+            text=[f"{v:.2f}" for v in ranked], textposition="outside",
             hovertemplate="%{y}: Sharpe %{x:.2f}<extra></extra>",
         ))
         style(fig, x_title="Sharpe ratio")
@@ -574,7 +578,7 @@ with tab_opt:
                 fig = go.Figure(go.Bar(
                     x=w, y=w.index, orientation="h",
                     marker=dict(color=SERIES[0], cornerradius=4),
-                    text=[pct(v) for v in w], textposition="outside", textfont=dict(color=INK),
+                    text=[pct(v) for v in w], textposition="outside",
                     hovertemplate="%{y}: %{x:.2%}<extra></extra>",
                 ))
                 style(fig, height=380, x_title="Portfolio weight")
@@ -648,9 +652,11 @@ with tab_opt:
                 fig = go.Figure(go.Heatmap(
                     z=shown_weights.to_numpy(), x=list(shown_weights.columns), y=labels,
                     zmin=0, zmax=1, xgap=2, ygap=0 if many else 2,
-                    colorscale=[[0, "#f4f8fd"], [1, "#5c9fe8"]],
+                    # Near-zero cells are a faint tint on either theme; the rest are opaque so Plotly
+                    # picks a readable (dark or white) label for each cell.
+                    colorscale=[[0, "rgba(92, 159, 232, 0.08)"], [0.01, "#d6e6fa"], [1, "#2a6fc9"]],
                     text=[[pct(v, 0) if v >= 0.005 else "" for v in row] for row in shown_weights.to_numpy()],
-                    texttemplate="" if many else "%{text}", textfont=dict(color=INK, size=12),
+                    texttemplate="" if many else "%{text}", textfont=dict(size=12),
                     hovertemplate="%{y} · %{x}: %{z:.1%}<extra></extra>",
                     colorbar=dict(title=dict(text="Weight", side="top"), tickformat=".0%", thickness=12),
                 ))

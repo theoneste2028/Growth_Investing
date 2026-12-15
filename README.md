@@ -169,6 +169,8 @@ In the sidebar you can remove assets or type any Yahoo Finance ticker into the *
 - **Tableau dashboard:** the original dashboard, embedded.
 - **Methodology:** formulas, caveats and the original findings.
 
+The app has a light theme and a **night (dark) theme**. It follows your system setting by default; to switch, open the **⋮** menu in the top-right corner and choose **Light**, **Dark** or **System**. The charts switch along with the rest of the page.
+
 Prices are cached for 1 hour, so the latest data refreshes during the trading day. If Yahoo Finance can't be reached, the app uses the price snapshot in `data/prices_snapshot.csv`.
 
 ### Option B: Python pipeline (command line)
@@ -223,7 +225,7 @@ growth_investing/
 │   └── test_walk_forward.py          # Unit tests: no look-ahead, schedule, constraints
 ├── data/
 │   └── prices_snapshot.csv           # Offline price snapshot for the app
-├── .streamlit/config.toml # App theme
+├── .streamlit/config.toml # Light and night (dark) themes
 ├── .devcontainer/devcontainer.json   # Dev container for GitHub Codespaces
 ├── .gitignore             # Ignores output/, caches and virtualenvs
 ├── growth_investing_project.ipynb   # Original notebook (narrative + code)
